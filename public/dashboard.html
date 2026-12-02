@@ -144,6 +144,9 @@
   </div>
 </footer>
 
-<script type="module" src="/assets/js/dashboard.js"></script>
+<script type="module">
+  import init, { start } from '/assets/wasm/acb_frontend.js';
+  init().then(start);
+</script>
 </body>
 </html>

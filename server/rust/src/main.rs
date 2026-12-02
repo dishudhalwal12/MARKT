@@ -80,7 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    // The Node server ticked immediately and then every 1.5 s.
+    // The original server ticked immediately and then every 1.5 s.
     let ticker = paper.clone();
     tokio::spawn(async move {
         ticker.tick().await;
@@ -256,7 +256,7 @@ fn upstream_error(error: &reqwest::Error) -> Response<Body> {
 }
 
 /// Serve the static browser app. `/` maps to index.html, `/dashboard` maps to
-/// dashboard.html, and missing files are a plain 404 (matching the Node server).
+/// dashboard.html, and missing files are a plain 404 (matching the original server).
 async fn static_file(State(state): State<AppState>, req: Request) -> Response<Body> {
     if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD {
         return not_found();
@@ -479,6 +479,7 @@ fn mime_type(path: &Path) -> &'static str {
         "ico" => "image/x-icon",
         "txt" => "text/plain; charset=utf-8",
         "woff2" => "font/woff2",
+        "wasm" => "application/wasm",
         _ => "application/octet-stream",
     }
 }

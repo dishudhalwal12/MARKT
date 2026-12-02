@@ -7,31 +7,33 @@ cash-equity paper-trading simulator.
 ## Run and verify
 
 ```bash
-npm start       # Rust server: http://127.0.0.1:5173/
-npm test        # Rust unit tests
-npm run check   # cargo check
-./start.sh      # build + background server + Firefox
+npm start             # Rust server: http://127.0.0.1:5173/
+npm test              # Rust unit tests
+npm run check         # cargo check (server and WASM frontend)
+npm run build:frontend # rebuild Rust/WASM assets
+./start.sh            # build + background server + Firefox
 ```
 
-The main server and paper engine are Rust. The legacy Node implementation is
-kept in `server/node/` for reference; it requires Node.js 24 or newer because
-it uses `node:sqlite`.
+The server, paper engine, and browser application are Rust. The frontend is
+compiled to WebAssembly into `public/assets/wasm/`; the vendored TradingView
+Lightweight Charts file is the only third-party browser runtime.
 
 ## Structure
 
 ```text
 public/            browser app: HTML, CSS, JS, vendored charts
 public/assets/     css/, js/, and vendor/ after the tidy-up
-server/rust/       main server: static files, /api proxy, paper trading
+frontend/          Rust/WASM browser application
+public/assets/wasm/ compiled frontend (committed so the server runs standalone)
+server/rust/       Rust server: static files, /api proxy, paper trading
 server/rust/src/paper/
                    paper engine, SQLite store, charges, clock, tests
-server/node/       legacy/reference server and paper engine (same schema)
 data/              runtime SQLite and logs; ignored
 ```
 
-Keep the browser app dependency-free. The Rust server has no npm runtime
-dependencies, and the vendored Lightweight Charts file is the only third-party
-browser runtime asset.
+Keep the Rust server and frontend free of npm runtime dependencies. The
+vendored Lightweight Charts file is the only third-party browser runtime asset;
+it is called from Rust through `web-sys`/JS interop.
 
 ## Rules
 

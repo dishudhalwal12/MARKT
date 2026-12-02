@@ -234,7 +234,9 @@
 </div>
 
 <script src="/assets/vendor/lightweight-charts.js"></script>
-<script type="module" src="/assets/js/charts.js"></script>
-<script type="module" src="/assets/js/trade.js"></script>
+<script type="module">
+  import init, { start } from '/assets/wasm/acb_frontend.js';
+  init().then(start);
+</script>
 </body>
 </html>

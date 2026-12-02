@@ -2,22 +2,21 @@
   "name": "acb-market",
   "version": "1.0.0",
   "private": true,
-  "description": "Local-first ACB Market charts, market dashboard, option chain, OI tracker, news, and paper trading.",
+  "description": "Local-first ACB Market terminal: Rust server, Rust/WASM frontend, market data proxy, and paper trading.",
   "type": "module",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/dishudhalwal12/MARKT.git"
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=18"
   },
   "scripts": {
     "start": "scripts/rust.sh run --release --manifest-path server/rust/Cargo.toml --",
     "start:rust": "scripts/rust.sh run --release --manifest-path server/rust/Cargo.toml --",
-    "start:node": "node server/node/index.mjs",
+    "build": "scripts/rust.sh build --release --manifest-path server/rust/Cargo.toml && scripts/build-frontend.sh",
+    "build:frontend": "scripts/build-frontend.sh",
     "test": "scripts/rust.sh test --release --manifest-path server/rust/Cargo.toml",
-    "test:node": "node server/node/paper/test.mjs",
-    "check": "scripts/rust.sh check --manifest-path server/rust/Cargo.toml",
-    "check:node": "node --check server/node/index.mjs && node --check server/node/paper/engine.mjs && node --check server/node/paper/store.mjs && node --check server/node/paper/clock.mjs && node --check server/node/paper/charges.mjs && node --check server/node/paper/test.mjs"
+    "check": "scripts/rust.sh check --manifest-path server/rust/Cargo.toml && scripts/rust.sh check --manifest-path frontend/Cargo.toml --target wasm32-unknown-unknown"
   }
 }

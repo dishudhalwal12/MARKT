@@ -1,1 +1,2 @@
 - agent/pi/rust-full-server | pi | port static server, API proxy, and paper trading to Rust | active
+- agent/pi/rust-wasm-frontend | pi | port charts, paper dock, and dashboard to Rust/WASM | active
