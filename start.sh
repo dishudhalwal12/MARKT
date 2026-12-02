@@ -7,7 +7,10 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-port="${1:-${PORT:-5173}}"
+port="${PORT:-5173}"
+if [[ "${1:-}" =~ ^[0-9]+$ ]]; then
+  port="$1"
+fi
 data="$here/data"
 pidfile="$data/server.pid"
 logfile="$data/server.log"
@@ -104,7 +107,21 @@ stop() {
   printf 'ACB Market stopped.\n'
 }
 
-case "${1:-start}" in
+action="${1:-start}"
+case "$action" in
+  start | stop | restart | status | logs) ;;
+  *)
+    if [[ "$action" =~ ^[0-9]+$ ]]; then
+      port="$action"
+      action="start"
+    else
+      printf 'usage: %s [port] | status | stop | restart | logs\n' "$0" >&2
+      exit 2
+    fi
+    ;;
+esac
+
+case "$action" in
   start) start ;;
   stop) stop ;;
   restart)
@@ -120,8 +137,4 @@ case "${1:-start}" in
     fi
     ;;
   logs) tail -f "$logfile" ;;
-  *)
-    printf 'usage: %s [port] | status | stop | restart | logs\n' "$0" >&2
-    exit 2
-    ;;
 esac
