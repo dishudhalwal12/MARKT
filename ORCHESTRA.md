@@ -74,6 +74,9 @@ Integrate only when the human explicitly asks you to merge.
 
 - `main` is integration-only: no direct edits, commits, merges, pushes,
   rebases, or history rewrites while working.
+- This checkout's local hooks block commits and pushes on `main` unless
+  `ORCHESTRA_ALLOW_MAIN=1` is set. Use that override only for an approved
+  integration, never to work around the rule.
 - GitHub branch protection blocks force-pushes and branch deletion on `main`.
   Do not try to bypass it.
 - Never force-push a shared branch. Rebase only your own agent branch, and use
