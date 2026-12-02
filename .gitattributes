@@ -6,3 +6,8 @@
 *.webp binary
 *.ico binary
 *.woff2 binary
+
+# Third-party and generated browser assets: exclude from GitHub language stats.
+public/assets/vendor/** linguist-vendored linguist-detectable=false
+public/assets/wasm/** linguist-generated linguist-detectable=false
+*.wasm binary
