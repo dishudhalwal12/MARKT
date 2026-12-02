@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start, stop, and inspect the local ACB Market Rust server.
+# Start, stop, and inspect the local MARKT Rust server.
 #
 #   ./start.sh [port]
 #   ./start.sh status
@@ -12,7 +12,7 @@ if [[ "${1:-}" =~ ^[0-9]+$ ]]; then
   port="$1"
 fi
 data="$here/data"
-# Optional local overrides (gitignored), e.g. ACB_RUST_BIN for a path that is
+# Optional local overrides (gitignored), e.g. MARKT_RUST_BIN for a path that is
 # allow-listed by an outbound firewall.
 if [ -f "$data/launcher.env" ]; then
   # shellcheck disable=SC1091
@@ -21,7 +21,7 @@ fi
 pidfile="$data/server.pid"
 logfile="$data/server.log"
 base="http://127.0.0.1:$port"
-binary="${ACB_RUST_BIN:-$here/server/rust/target/release/acb-market-server}"
+binary="${MARKT_RUST_BIN:-$here/server/rust/target/release/markt-server}"
 
 lan_ip() {
   local candidate ip
@@ -59,7 +59,7 @@ start() {
   mkdir -p "$data"
 
   if is_running; then
-    printf 'ACB Market is already running.\n'
+    printf 'MARKT is already running.\n'
     print_links
     return 0
   fi
@@ -73,10 +73,10 @@ start() {
     # shellcheck disable=SC1091
     . "$HOME/.cargo/env"
   fi
-  local built="$here/server/rust/target/release/acb-market-server"
+  local built="$here/server/rust/target/release/markt-server"
   if command -v cargo >/dev/null 2>&1; then
     (cd "$here" && cargo build --release --quiet --manifest-path server/rust/Cargo.toml)
-    if [ -n "${ACB_RUST_BIN:-}" ] && [ "$binary" != "$built" ]; then
+    if [ -n "${MARKT_RUST_BIN:-}" ] && [ "$binary" != "$built" ]; then
       cp "$built" "$binary"
       if command -v codesign >/dev/null 2>&1; then
         codesign --force --sign - --timestamp=none "$binary" >/dev/null 2>&1 || true
@@ -89,8 +89,8 @@ start() {
 
   (
     cd "$here"
-    ACB_PUBLIC_DIR="$here/public" \
-      ACB_DATA_DIR="$data" \
+    MARKT_PUBLIC_DIR="$here/public" \
+      MARKT_DATA_DIR="$data" \
       PORT="$port" \
       HOST="${HOST:-127.0.0.1}" \
       nohup "$binary" "$port" >>"$logfile" 2>&1 &
@@ -100,7 +100,7 @@ start() {
   local attempt
   for attempt in $(seq 1 80); do
     if curl -fsS "$base/api/health" >/dev/null 2>&1; then
-      printf 'ACB Market is live.\n'
+      printf 'MARKT is live.\n'
       print_links
       printf '  Log:       %s\n' "$logfile"
       if ! curl -fsS -m 6 "$base/api/markets" >/dev/null 2>&1; then
@@ -121,7 +121,7 @@ start() {
 stop() {
   if ! is_running; then
     rm -f "$pidfile"
-    printf 'ACB Market is not running.\n'
+    printf 'MARKT is not running.\n'
     return 0
   fi
   local pid attempt
@@ -133,7 +133,7 @@ stop() {
   done
   kill -9 "$pid" 2>/dev/null || true
   rm -f "$pidfile"
-  printf 'ACB Market stopped.\n'
+  printf 'MARKT stopped.\n'
 }
 
 action="${1:-start}"
@@ -159,10 +159,10 @@ case "$action" in
     ;;
   status)
     if is_running; then
-      printf 'ACB Market is running (pid %s).\n' "$(cat "$pidfile")"
+      printf 'MARKT is running (pid %s).\n' "$(cat "$pidfile")"
       print_links
     else
-      printf 'ACB Market is not running.\n'
+      printf 'MARKT is not running.\n'
     fi
     ;;
   logs) tail -f "$logfile" ;;

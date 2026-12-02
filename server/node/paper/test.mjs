@@ -6,7 +6,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import {createPaper} from './engine.mjs';
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acb-paper-test-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'markt-paper-test-'));
 const dbPath = path.join(dir, 'paper.db');
 const SYM = 'upstox:NSE_EQ|INE002A01018';
 let clock = Date.parse('2026-12-02T10:00:00+05:30');
