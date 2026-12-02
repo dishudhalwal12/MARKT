@@ -13,16 +13,27 @@ headers do not block the page.
 
 ## Quick start
 
-The server (static files, upstream proxy, and paper-trading engine) is Rust.
-Install the **Rust toolchain** (stable) and run:
+The server, paper-trading engine, and browser application logic are Rust. The
+frontend is compiled to WebAssembly; the prebuilt assets are committed, so the
+app runs without a frontend build step. Install the **Rust toolchain** (stable)
+and run:
 
 ```bash
 npm start
 ```
 
-The browser app itself remains HTML/CSS/vanilla JS: that is what runs in the
-browser, and it is served unchanged by the Rust server. A Node implementation
-is kept in `server/node/` as a reference/fallback (`npm run start:node`).
+`npm start` runs the Rust server on <http://127.0.0.1:5173/>. The browser
+application is Rust/WASM in `frontend/`, served from `public/assets/wasm/`.
+HTML and CSS remain the markup/styles, and the vendored TradingView
+Lightweight Charts engine remains a third-party JS library called from Rust.
+
+To rebuild the frontend after changing Rust code:
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130
+npm run build:frontend
+```
 
 Then open:
 
@@ -114,16 +125,23 @@ account. Keep it on a trusted network.
 │       │   └── dashboard.js    # Dashboard tabs and widgets
 │       └── vendor/
 │           └── lightweight-charts.js
+├── frontend/                   # Rust/WASM browser application
+│   ├── Cargo.toml
+│   └── src/
+│       ├── lib.rs              # WASM entry point
+│       ├── charts.rs           # Charts page, panes, indicators, quotes
+│       ├── trade.rs            # Paper-trading dock
+│       ├── dashboard.rs        # Markets, option chain, OI, news
+│       ├── chart_api.rs        # Lightweight Charts interop
+│       ├── state.rs, util.rs
+├── public/assets/wasm/         # Compiled frontend (committed)
 ├── server/
-│   ├── rust/                   # Main server (Rust)
-│   │   ├── Cargo.toml
-│   │   ├── Cargo.lock
-│   │   └── src/
-│   │       ├── main.rs         # Static server + API proxy + paper route
-│   │       └── paper/          # Engine, SQLite store, charges, clock
-│   └── node/                   # Legacy/reference implementation
-│       ├── index.mjs
-│       └── paper/
+│   └── rust/                   # Rust server
+│       ├── Cargo.toml
+│       ├── Cargo.lock
+│       └── src/
+│           ├── main.rs         # Static server + API proxy + paper route
+│           └── paper/          # Engine, SQLite store, charges, clock
 ├── data/                       # Ignored: SQLite database and logs
 ├── licenses/
 │   └── Apache-2.0.txt          # Lightweight Charts license
@@ -148,20 +166,18 @@ account. Keep it on a trusted network.
 ## Scripts
 
 ```bash
-npm start           # Rust server (static + proxy + paper trading)
-npm test            # Rust unit tests
-npm run check       # cargo check
-npm run start:node  # Legacy Node server
-npm test:node       # Legacy Node paper-engine checks
-./start.sh          # Build/start in the background, open Firefox
+npm start             # Rust server (static + proxy + paper trading)
+npm test              # Rust unit tests
+npm run check         # cargo check for server and WASM frontend
+npm run build:frontend # rebuild public/assets/wasm/
+./start.sh            # Build/start in the background, open Firefox
 ./start.sh status
 ./start.sh stop
 ```
 
 The Rust server lives in `server/rust/` and is the complete implementation,
-including `/api/paper/*`. See `server/rust/README.md`. The Node version in
-`server/node/` is retained as a behavior reference and fallback; it reads the
-same SQLite schema.
+including `/api/paper/*`. The browser application lives in `frontend/` and is
+compiled to `public/assets/wasm/`. See `server/rust/README.md`.
 
 ## Local-only material
 

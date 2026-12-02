@@ -2,7 +2,8 @@
 
 The full MARKT server: static file hosting, the `marketseasy.in` API
 proxy (including SSE), and the paper-trading engine backed by SQLite. The
-browser app in `public/` is unchanged; this server is the runtime.
+browser application is the Rust/WASM build in `frontend/`, served from
+`public/assets/wasm/`.
 
 ## Build and run
 
@@ -35,12 +36,12 @@ The default address is <http://127.0.0.1:5173/>. Pass a port argument or set
 | `MARKT_RUST_BIN` | built binary | Launcher-only: copy/run the fresh build at this path (useful for an allow-listed firewall path) |
 
 The paper database is `$MARKT_DATA_DIR/paper.db`. It uses the same schema as the
-Node engine, so an existing account carries over.
+original engine, so an existing account carries over.
 
 ## What is implemented
 
 - `/` and `/dashboard` static hosting, with the same MIME types, vendor
-  immutable caching, and security headers as the Node server.
+  immutable caching, and security headers as the original server.
 - `/api/health`.
 - `/api/paper/*`: bootstrap/account, SSE stream, orders (place/cancel/modify),
   reset, session report, charges, and tick.

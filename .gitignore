@@ -10,6 +10,7 @@ node_modules/
 
 # Rust build output
 /server/rust/target/
+/frontend/target/
 
 # Local-only reference checkouts. These are kept on disk for reverse
 # engineering and comparison, but they are not part of the MARKT site.

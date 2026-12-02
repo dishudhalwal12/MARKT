@@ -1,0 +1,203 @@
+use js_sys::{Array, Function, Object, Reflect};
+use serde::Serialize;
+use serde_json::{json, Value};
+use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+use web_sys::Element;
+
+use crate::util;
+
+pub fn lwc() -> JsValue {
+    Reflect::get(&util::window(), &JsValue::from_str("LightweightCharts")).unwrap_or(JsValue::UNDEFINED)
+}
+
+pub fn get(object: &JsValue, key: &str) -> JsValue {
+    Reflect::get(object, &JsValue::from_str(key)).unwrap_or(JsValue::UNDEFINED)
+}
+
+pub fn set(object: &JsValue, key: &str, value: &JsValue) {
+    let _ = Reflect::set(object, &JsValue::from_str(key), value);
+}
+
+pub fn call(object: &JsValue, method: &str, args: &[JsValue]) -> JsValue {
+    let function = get(object, method);
+    let Some(function) = function.dyn_ref::<Function>() else {
+        return JsValue::UNDEFINED;
+    };
+    let array = Array::new();
+    for arg in args {
+        array.push(arg);
+    }
+    match function.apply(object, &array) {
+        Ok(value) => value,
+        Err(error) => {
+            web_sys::console::warn_2(&JsValue::from_str(method), &error);
+            JsValue::UNDEFINED
+        }
+    }
+}
+
+pub fn call0(object: &JsValue, method: &str) -> JsValue {
+    call(object, method, &[])
+}
+
+pub fn call1(object: &JsValue, method: &str, a: &JsValue) -> JsValue {
+    call(object, method, &[a.clone()])
+}
+
+pub fn call2(object: &JsValue, method: &str, a: &JsValue, b: &JsValue) -> JsValue {
+    call(object, method, &[a.clone(), b.clone()])
+}
+
+pub fn call3(object: &JsValue, method: &str, a: &JsValue, b: &JsValue, c: &JsValue) -> JsValue {
+    call(object, method, &[a.clone(), b.clone(), c.clone()])
+}
+
+pub fn to_js(value: &Value) -> JsValue {
+    let serializer = serde_wasm_bindgen::Serializer::new()
+        .serialize_maps_as_objects(true)
+        .serialize_large_number_types_as_bigints(false);
+    value.serialize(&serializer).unwrap_or(JsValue::UNDEFINED)
+}
+
+pub fn create_chart(container: &Element, options: &JsValue) -> JsValue {
+    call2(&lwc(), "createChart", container.as_ref(), options)
+}
+
+pub fn series_definition(kind: &str) -> JsValue {
+    let name = match kind {
+        "hist" => "HistogramSeries",
+        "line" => "LineSeries",
+        "area" => "AreaSeries",
+        "bar" => "BarSeries",
+        _ => "CandlestickSeries",
+    };
+    get(&lwc(), name)
+}
+
+pub fn base_chart_options() -> JsValue {
+    to_js(&json!({
+        "autoSize": true,
+        "layout": {
+            "background": {"type": "solid", "color": "#000000"},
+            "textColor": "rgba(245,245,247,.55)",
+            "fontSize": 9.5,
+            "fontFamily": "ui-monospace, SFMono-Regular, Menlo, monospace",
+            "attributionLogo": false
+        },
+        "grid": {
+            "vertLines": {"color": "rgba(245,245,247,.05)"},
+            "horzLines": {"color": "rgba(245,245,247,.05)"}
+        },
+        "rightPriceScale": {
+            "borderColor": "rgba(245,245,247,.14)",
+            "scaleMargins": {"top": 0.08, "bottom": 0.22},
+            "entireTextOnly": false
+        },
+        "timeScale": {
+            "borderColor": "rgba(245,245,247,.14)",
+            "timeVisible": true,
+            "secondsVisible": false,
+            "rightOffset": 4,
+            "barSpacing": 5,
+            "lockVisibleTimeRangeOnResize": true
+        },
+        "crosshair": {
+            "mode": 0,
+            "vertLine": {"color": "rgba(245,245,247,.32)", "width": 1, "style": 2, "labelBackgroundColor": "#1a1a1a"},
+            "horLine": {"color": "rgba(245,245,247,.32)", "width": 1, "style": 2, "labelBackgroundColor": "#1a1a1a"}
+        }
+    }))
+}
+
+pub fn chart_options_with_formatter(formatter: &JsValue) -> JsValue {
+    let options = base_chart_options();
+    let time_scale = get(&options, "timeScale");
+    set(&time_scale, "tickMarkFormatter", formatter);
+    options
+}
+
+pub fn chart_time_scale(chart: &JsValue) -> JsValue {
+    call0(chart, "timeScale")
+}
+
+pub fn apply_tick_formatter(chart: &JsValue, formatter: &JsValue) {
+    let time_scale = chart_time_scale(chart);
+    let options = Object::new();
+    let _ = Reflect::set(&options, &JsValue::from_str("tickMarkFormatter"), formatter);
+    call1(&time_scale, "applyOptions", &options.into());
+}
+
+pub fn add_series(chart: &JsValue, kind: &str, options: &JsValue, pane: Option<usize>) -> JsValue {
+    let definition = series_definition(kind);
+    match pane {
+        Some(index) => call3(chart, "addSeries", &definition, options, &JsValue::from_f64(index as f64)),
+        None => call2(chart, "addSeries", &definition, options),
+    }
+}
+
+pub fn set_data(series: &JsValue, data: &JsValue) {
+    call1(series, "setData", data);
+}
+
+pub fn set_markers(series: &JsValue, markers: &JsValue) {
+    call1(series, "setMarkers", markers);
+}
+
+pub fn remove_series(chart: &JsValue, series: &JsValue) {
+    call1(chart, "removeSeries", series);
+}
+
+pub fn create_price_line(series: &JsValue, options: &JsValue) -> JsValue {
+    call1(series, "createPriceLine", options)
+}
+
+pub fn remove_price_line(series: &JsValue, line: &JsValue) {
+    call1(series, "removePriceLine", line);
+}
+
+pub fn visible_range(chart: &JsValue) -> JsValue {
+    call0(&chart_time_scale(chart), "getVisibleLogicalRange")
+}
+
+pub fn set_visible_range(chart: &JsValue, from: f64, to: f64) {
+    let range = Object::new();
+    let _ = Reflect::set(&range, &JsValue::from_str("from"), &JsValue::from_f64(from));
+    let _ = Reflect::set(&range, &JsValue::from_str("to"), &JsValue::from_f64(to));
+    call1(&chart_time_scale(chart), "setVisibleLogicalRange", &range.into());
+}
+
+pub fn fit_content(chart: &JsValue) {
+    call0(&chart_time_scale(chart), "fitContent");
+}
+
+pub fn scroll_to_realtime(chart: &JsValue) {
+    call0(&chart_time_scale(chart), "scrollToRealTime");
+}
+
+pub fn price_scale(chart: &JsValue, id: &str) -> JsValue {
+    call1(chart, "priceScale", &JsValue::from_str(id))
+}
+
+pub fn pane_at(chart: &JsValue, index: usize) -> JsValue {
+    let panes = call0(chart, "panes");
+    let Some(array) = panes.dyn_ref::<Array>() else {
+        return JsValue::UNDEFINED;
+    };
+    array.get(index as u32)
+}
+
+pub fn set_pane_height(chart: &JsValue, index: usize, height: f64) {
+    let pane = pane_at(chart, index);
+    if !pane.is_undefined() {
+        call1(&pane, "setHeight", &JsValue::from_f64(height));
+    }
+}
+
+pub fn remove_chart(chart: &JsValue) {
+    call0(chart, "remove");
+}
+
+pub fn take_screenshot(chart: &JsValue) -> JsValue {
+    call0(chart, "takeScreenshot")
+}
