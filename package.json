@@ -12,9 +12,12 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node server/node/index.mjs",
-    "start:rust": "cargo run --release --manifest-path server/rust/Cargo.toml",
-    "test": "node server/node/paper/test.mjs",
-    "check": "node --check server/node/index.mjs && node --check server/node/paper/engine.mjs && node --check server/node/paper/store.mjs && node --check server/node/paper/clock.mjs && node --check server/node/paper/charges.mjs && node --check server/node/paper/test.mjs"
+    "start": "scripts/rust.sh run --release --manifest-path server/rust/Cargo.toml --",
+    "start:rust": "scripts/rust.sh run --release --manifest-path server/rust/Cargo.toml --",
+    "start:node": "node server/node/index.mjs",
+    "test": "scripts/rust.sh test --release --manifest-path server/rust/Cargo.toml",
+    "test:node": "node server/node/paper/test.mjs",
+    "check": "scripts/rust.sh check --manifest-path server/rust/Cargo.toml",
+    "check:node": "node --check server/node/index.mjs && node --check server/node/paper/engine.mjs && node --check server/node/paper/store.mjs && node --check server/node/paper/clock.mjs && node --check server/node/paper/charges.mjs && node --check server/node/paper/test.mjs"
   }
 }

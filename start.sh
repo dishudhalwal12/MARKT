@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start, stop, and inspect the local ACB Market server.
+# Start, stop, and inspect the local ACB Market Rust server.
 #
 #   ./start.sh [port]
 #   ./start.sh status
@@ -12,9 +12,16 @@ if [[ "${1:-}" =~ ^[0-9]+$ ]]; then
   port="$1"
 fi
 data="$here/data"
+# Optional local overrides (gitignored), e.g. ACB_RUST_BIN for a path that is
+# allow-listed by an outbound firewall.
+if [ -f "$data/launcher.env" ]; then
+  # shellcheck disable=SC1091
+  . "$data/launcher.env"
+fi
 pidfile="$data/server.pid"
 logfile="$data/server.log"
 base="http://127.0.0.1:$port"
+binary="${ACB_RUST_BIN:-$here/server/rust/target/release/acb-market-server}"
 
 lan_ip() {
   local candidate ip
@@ -38,6 +45,7 @@ is_running() {
 print_links() {
   printf '  Charts:    %s/\n' "$base"
   printf '  Dashboard: %s/dashboard.html\n' "$base"
+  printf '  Paper:     %s/?trade=1\n' "$base"
   if [ "${HOST:-127.0.0.1}" = "0.0.0.0" ]; then
     local ip
     ip="$(lan_ip)"
@@ -61,23 +69,44 @@ start() {
     return 1
   fi
 
-  if ! node -e 'const major=+process.versions.node.split(".")[0]; process.exit(major>=24?0:1)' 2>/dev/null; then
-    printf 'Node.js 24 or newer is required (found %s).\n' "$(node -v 2>/dev/null || echo missing)" >&2
+  if [ -f "$HOME/.cargo/env" ]; then
+    # shellcheck disable=SC1091
+    . "$HOME/.cargo/env"
+  fi
+  local built="$here/server/rust/target/release/acb-market-server"
+  if command -v cargo >/dev/null 2>&1; then
+    (cd "$here" && cargo build --release --quiet --manifest-path server/rust/Cargo.toml)
+    if [ -n "${ACB_RUST_BIN:-}" ] && [ "$binary" != "$built" ]; then
+      cp "$built" "$binary"
+      if command -v codesign >/dev/null 2>&1; then
+        codesign --force --sign - --timestamp=none "$binary" >/dev/null 2>&1 || true
+      fi
+    fi
+  elif [ ! -x "$binary" ]; then
+    printf 'cargo not found and no built Rust server at %s\n' "$binary" >&2
     return 1
   fi
 
   (
     cd "$here"
-    PORT="$port" nohup node server/node/index.mjs "$port" >>"$logfile" 2>&1 &
+    ACB_PUBLIC_DIR="$here/public" \
+      ACB_DATA_DIR="$data" \
+      PORT="$port" \
+      HOST="${HOST:-127.0.0.1}" \
+      nohup "$binary" "$port" >>"$logfile" 2>&1 &
     printf '%s\n' "$!" >"$pidfile"
   )
 
   local attempt
-  for attempt in $(seq 1 60); do
+  for attempt in $(seq 1 80); do
     if curl -fsS "$base/api/health" >/dev/null 2>&1; then
       printf 'ACB Market is live.\n'
       print_links
       printf '  Log:       %s\n' "$logfile"
+      if ! curl -fsS -m 6 "$base/api/markets" >/dev/null 2>&1; then
+        printf 'Warning: the server is up but the upstream API check failed.\n' >&2
+        printf 'If you use an outbound firewall (LuLu, Little Snitch), allow:\n  %s\n' "$binary" >&2
+      fi
       open -a Firefox "$base/" >/dev/null 2>&1 || open "$base/" >/dev/null 2>&1 || true
       return 0
     fi

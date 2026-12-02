@@ -1,13 +1,10 @@
-# Rust server (optional)
+# Rust server
 
-This is a static-file and API-proxy implementation of the ACB Market server,
-written with Axum. It is useful when you want a small, dependency-light binary
-instead of the Node server.
+The full ACB Market server: static file hosting, the `marketseasy.in` API
+proxy (including SSE), and the paper-trading engine backed by SQLite. The
+browser app in `public/` is unchanged; this server is the runtime.
 
-It does **not** mount the paper-trading API. Use `server/node/index.mjs` for the
-full application (charts, dashboard, and paper trading).
-
-## Run
+## Build and run
 
 From the repository root:
 
@@ -15,15 +12,57 @@ From the repository root:
 cargo run --release --manifest-path server/rust/Cargo.toml
 ```
 
-The server looks for `public/` next to the repository root, the current working
-directory, or the compiled binary. You can override it explicitly:
+Or use the repository launcher:
 
 ```bash
-ACB_PUBLIC_DIR="$PWD/public" \
-  cargo run --release --manifest-path server/rust/Cargo.toml
+./start.sh          # background + open Firefox
+./start.sh status
+./start.sh stop
 ```
 
-Default address: http://127.0.0.1:5173/ (or pass a port argument).
+The default address is <http://127.0.0.1:5173/>. Pass a port argument or set
+`PORT`.
 
-The upstream is `https://marketseasy.in`. Build output stays under
-`server/rust/target/`, which is gitignored.
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `5173` | HTTP port |
+| `HOST` | `127.0.0.1` | Bind address (`0.0.0.0` for LAN) |
+| `ACB_UPSTREAM` | `https://marketseasy.in` | Upstream API origin |
+| `ACB_PUBLIC_DIR` | `<repo>/public` | Static browser app |
+| `ACB_DATA_DIR` | `<repo>/data` | SQLite and runtime data |
+| `ACB_RUST_BIN` | built binary | Launcher-only: copy/run the fresh build at this path (useful for an allow-listed firewall path) |
+
+The paper database is `$ACB_DATA_DIR/paper.db`. It uses the same schema as the
+Node engine, so an existing account carries over.
+
+## What is implemented
+
+- `/` and `/dashboard` static hosting, with the same MIME types, vendor
+  immutable caching, and security headers as the Node server.
+- `/api/health`.
+- `/api/paper/*`: bootstrap/account, SSE stream, orders (place/cancel/modify),
+  reset, session report, charges, and tick.
+- `/api/*`: streaming reverse proxy to the upstream. SSE is passed through
+  without buffering and `x-upstream-cache` / `x-upstream-ms` are surfaced.
+- A 1.5 s paper-trading tick: day-order expiry, MIS square-off, pending-order
+  fills, missions and XP.
+- IST market clock, cash-equity charges, 5x MIS margin, 2 bps slippage.
+
+## Tests
+
+```bash
+cargo test --release --manifest-path server/rust/Cargo.toml
+```
+
+The tests cover charge rounding, IST sessions, tick rounding, Indian number
+grouping, and position accounting.
+
+## Notes
+
+- The paper engine is a simulator. It never places a real order.
+- The proxy follows upstream responses; it does not add CORS headers.
+- On macOS, outbound firewalls such as LuLu can block a newly built unsigned
+  binary. Allow `server/rust/target/release/acb-market-server` (or disable the
+  block for this app) if the UI loads but live data/paper quotes do not.

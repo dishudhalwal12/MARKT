@@ -7,28 +7,31 @@ cash-equity paper-trading simulator.
 ## Run and verify
 
 ```bash
-npm start       # http://127.0.0.1:5173/
-npm test        # paper-engine checks
-npm run check   # syntax checks for the Node server and paper engine
-./start.sh      # background server + Firefox
+npm start       # Rust server: http://127.0.0.1:5173/
+npm test        # Rust unit tests
+npm run check   # cargo check
+./start.sh      # build + background server + Firefox
 ```
 
-Use Node.js 24 or newer. The paper engine uses `node:sqlite`, so do not replace
-it with an older runtime.
+The main server and paper engine are Rust. The legacy Node implementation is
+kept in `server/node/` for reference; it requires Node.js 24 or newer because
+it uses `node:sqlite`.
 
 ## Structure
 
 ```text
 public/            browser app: HTML, CSS, JS, vendored charts
 public/assets/     css/, js/, and vendor/ after the tidy-up
-server/node/       main server: static files, /api proxy, paper trading
-server/node/paper/ paper engine, SQLite store, charges, clock, tests
-server/rust/       optional static + proxy server (no paper API)
+server/rust/       main server: static files, /api proxy, paper trading
+server/rust/src/paper/
+                   paper engine, SQLite store, charges, clock, tests
+server/node/       legacy/reference server and paper engine (same schema)
 data/              runtime SQLite and logs; ignored
 ```
 
-Keep the browser app dependency-free. The Node server has no npm dependencies,
-and the vendored Lightweight Charts file is the only third-party runtime asset.
+Keep the browser app dependency-free. The Rust server has no npm runtime
+dependencies, and the vendored Lightweight Charts file is the only third-party
+browser runtime asset.
 
 ## Rules
 
