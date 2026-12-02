@@ -1,0 +1,23 @@
+# --- Orchestra: keep main integration-only ---------------------------------
+if [ "$(git branch --show-current)" = "main" ] &&
+  [ "${ORCHESTRA_ALLOW_MAIN:-0}" != "1" ]; then
+  cat >&2 <<'EOF'
+Direct commits on main are blocked so parallel agents cannot change the
+integration branch while they work. Create your own branch instead:
+
+  git switch -c agent/<agent>/<task>
+
+If you are deliberately integrating approved agent branches into main, rerun
+the command with ORCHESTRA_ALLOW_MAIN=1.
+EOF
+  exit 1
+fi
+# ---------------------------------------------------------------------------
+
+# A merge commit stages every file it brings in from the other branch; an
+# autofix here would rewrite that incoming code and put unrelated changes into
+# the merge. Conflict resolutions are still checked by the pre-push hook and CI.
+if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+  exit 0
+fi
+npx --no-install lint-staged

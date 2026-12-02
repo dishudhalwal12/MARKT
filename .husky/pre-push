@@ -1,0 +1,35 @@
+# --- Orchestra: keep main integration-only ---------------------------------
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ] &&
+    [ "${ORCHESTRA_ALLOW_MAIN:-0}" != "1" ]; then
+    cat >&2 <<'EOF'
+Pushing main is blocked so parallel agents cannot change the integration
+branch while they work. Push your own branch instead:
+
+  git push -u origin HEAD
+
+If you are deliberately integrating approved agent branches into main, rerun
+the push with ORCHESTRA_ALLOW_MAIN=1.
+EOF
+    exit 1
+  fi
+done
+# ---------------------------------------------------------------------------
+
+npm run check:fast
+
+# CI compares the committed advertised-schema summary on every code change, and
+# a stale summary was the most common PR CI failure. Check it here only when
+# the branch changes production source, so other pushes skip the build.
+base=$(git merge-base HEAD origin/main 2>/dev/null || true)
+if [ -n "$base" ] &&
+  git diff --quiet "$base" HEAD -- src ':(exclude)**/*.test.ts'; then
+  exit 0
+fi
+npm run verify:advertised-schemas
+# The check reads the working tree; CI reads the pushed commit.
+summaries=scripts/verify/advertised-schemas/tools
+if [ -n "$(git status --porcelain -- "$summaries")" ]; then
+  echo "Commit the updated files in $summaries before pushing." >&2
+  exit 1
+fi
