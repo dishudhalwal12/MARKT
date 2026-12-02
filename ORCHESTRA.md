@@ -1,6 +1,6 @@
 # Multi-agent orchestra
 
-Several agents may work on the ACB Market site at the same time. `main` is the
+Several agents may work on the MARKT site at the same time. `main` is the
 integration branch, not a work branch.
 
 ## Before you start

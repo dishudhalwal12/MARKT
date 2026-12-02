@@ -1,4 +1,4 @@
-/* ACB Market — live charts, multi-pane. Data: /api/charts/* and /api/live. */
+/* MARKT — live charts, multi-pane. Data: /api/charts/* and /api/live. */
 
 const LWC = window.LightweightCharts;
 const {createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, HistogramSeries} = LWC;
@@ -582,13 +582,13 @@ function paintAllPaneHeads() { for (const P of state.panes) paintPaneHead(P); }
 /* ------------------------------------------------------------------ watchlist */
 function loadMine() {
   try {
-    const raw = JSON.parse(localStorage.getItem('acb.mine') ?? localStorage.getItem('me.mine') ?? '[]');
+    const raw = JSON.parse(localStorage.getItem('markt.mine') ?? localStorage.getItem('me.mine') ?? '[]');
     state.mine = (Array.isArray(raw) ? raw : []).map((x) => typeof x === 'string'
       ? {id: x, ticker: (x.split('|').pop() || x).replace(/\.(NS|BO)$/, ''), name: '', exchange: x.includes('NSE_') ? 'NSE' : ''}
       : x).filter((x) => x && x.id);
   } catch { state.mine = []; }
 }
-function saveMine() { localStorage.setItem('acb.mine', JSON.stringify(state.mine)); }
+function saveMine() { localStorage.setItem('markt.mine', JSON.stringify(state.mine)); }
 function isMine(id) { return state.mine.some((x) => x.id === id); }
 function mineMeta(meta) {
   return {id: meta.id, ticker: meta.ticker ?? (meta.id.split('|').pop() || ''), name: meta.name ?? '', exchange: meta.exchange ?? '', pricePrecision: meta.pricePrecision ?? 2, delayMin: meta.delayMin ?? 0};
@@ -751,7 +751,7 @@ function initMenus() {
   $$('#indMenu .swatch').forEach((inp) => {
     inp.addEventListener('input', () => {
       state.indColors[inp.dataset.c] = inp.value;
-      localStorage.setItem('acb.indColors', JSON.stringify(state.indColors));
+      localStorage.setItem('markt.indColors', JSON.stringify(state.indColors));
       state.panes.forEach((P) => paintIndicators(P));
     });
     inp.addEventListener('click', (e) => e.stopPropagation());
@@ -791,7 +791,7 @@ function setType(type) {
 /* ------------------------------------------------------------------ wiring */
 function init() {
   loadMine();
-  try { state.indColors = JSON.parse(localStorage.getItem('acb.indColors') ?? '{}'); } catch { state.indColors = {}; }
+  try { state.indColors = JSON.parse(localStorage.getItem('markt.indColors') ?? '{}'); } catch { state.indColors = {}; }
   initMenus();
   $('#chartsGrid').className = 'charts-grid layout-1';
   createPane({...DEFAULT_SYMBOL});
@@ -938,7 +938,7 @@ function init() {
   }, 1000);
 }
 
-window.__acb = {
+window.__markt = {
   paperMarks(trades = [], positions = []) {
     for (const P of state.panes) {
       if (!P.main) continue;

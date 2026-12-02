@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ACB Market local server.
+ * MARKT local server.
  *
  * Serves the static frontend, proxies the public marketseasy.in API (the
  * upstream does not send CORS headers), and mounts the local paper-trading
@@ -11,8 +11,8 @@
  * Environment:
  *   PORT             listen port (default 5173)
  *   HOST             bind address (default 127.0.0.1; use 0.0.0.0 for LAN)
- *   ACB_UPSTREAM     upstream API origin (default https://marketseasy.in)
- *   ACB_DATA_DIR     runtime data directory (default <repo>/data)
+ *   MARKT_UPSTREAM     upstream API origin (default https://marketseasy.in)
+ *   MARKT_DATA_DIR     runtime data directory (default <repo>/data)
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -23,8 +23,8 @@ import { createPaper } from "./paper/engine.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..");
 const PUBLIC = path.join(ROOT, "public");
-const DATA_DIR = path.resolve(process.env.ACB_DATA_DIR || path.join(ROOT, "data"));
-const UPSTREAM = (process.env.ACB_UPSTREAM || "https://marketseasy.in").replace(/\/+$/, "");
+const DATA_DIR = path.resolve(process.env.MARKT_DATA_DIR || path.join(ROOT, "data"));
+const UPSTREAM = (process.env.MARKT_UPSTREAM || "https://marketseasy.in").replace(/\/+$/, "");
 const PORT = Number(process.argv[2] ?? process.env.PORT ?? 5173);
 const HOST = process.env.HOST || "127.0.0.1";
 const UA =
@@ -227,7 +227,7 @@ server.on("error", (error) => {
 server.listen(PORT, HOST, () => {
   const shownHost = HOST === "0.0.0.0" ? "127.0.0.1" : HOST;
   console.log("");
-  console.log("  ACB Market");
+  console.log("  MARKT");
   console.log(`  Local:    http://${shownHost}:${PORT}`);
   if (HOST === "0.0.0.0") {
     console.log(`  Network:  http://<this-machine-ip>:${PORT}`);

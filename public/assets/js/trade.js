@@ -1,4 +1,4 @@
-/* ACB Market — paper-trading dock. Talks to /api/paper/*, reuses chart state. */
+/* MARKT — paper-trading dock. Talks to /api/paper/*, reuses chart state. */
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -96,7 +96,7 @@ function renderAll() {
   renderAcct();
   renderTables();
   renderTicket();
-  window.__acb?.paperMarks?.(state.paper?.trades ?? [], state.paper?.account?.positions ?? []);
+  window.__markt?.paperMarks?.(state.paper?.trades ?? [], state.paper?.account?.positions ?? []);
 }
 
 function renderAcct() {

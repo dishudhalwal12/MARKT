@@ -1,4 +1,4 @@
-/* ACB Market — paper-trading dock (four-colour OLED palette). */
+/* MARKT — paper-trading dock (four-colour OLED palette). */
 
 .quote-bar .grow{flex:1}
 .qb-trade{display:flex;gap:4px;flex:0 0 auto}

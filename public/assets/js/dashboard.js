@@ -1,4 +1,4 @@
-/* ACB Market dashboard — vanilla ES module, no dependencies. */
+/* MARKT dashboard — vanilla ES module, no dependencies. */
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];

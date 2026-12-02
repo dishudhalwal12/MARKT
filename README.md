@@ -1,4 +1,4 @@
-# ACB Market
+# MARKT
 
 Local-first market terminal for Indian markets: live charts, an NSE/BSE
 dashboard, option chain, OI tracker, market news, and a cash-equity paper
@@ -9,7 +9,7 @@ server proxies public `marketseasy.in` endpoints so the upstream's missing CORS
 headers do not block the page.
 
 > Personal analysis only. Not a licensed market-data feed. Not for order
-> execution. Not affiliated with ACB or Marketseasy.
+> execution. Not affiliated with Marketseasy.
 
 ## Quick start
 
@@ -50,7 +50,7 @@ HOST=0.0.0.0 npm start
 ```
 
 Then open `http://<this-machine-ip>:5173/` from the other device. If it does
-not connect, allow `acb-market-server` through the macOS firewall
+not connect, allow `markt-server` through the macOS firewall
 (**System Settings → Network → Firewall**) or your outbound firewall (LuLu,
 Little Snitch, etc.).
 
@@ -135,8 +135,8 @@ account. Keep it on a trusted network.
 |---|---|---|
 | `PORT` | `5173` | HTTP port |
 | `HOST` | `127.0.0.1` | Bind address; use `0.0.0.0` for LAN |
-| `ACB_UPSTREAM` | `https://marketseasy.in` | Upstream API origin |
-| `ACB_DATA_DIR` | `<repo>/data` | SQLite and runtime data directory |
+| `MARKT_UPSTREAM` | `https://marketseasy.in` | Upstream API origin |
+| `MARKT_DATA_DIR` | `<repo>/data` | SQLite and runtime data directory |
 
 ## Scripts
 
@@ -172,7 +172,7 @@ They are intentionally not tracked, packaged, or deployed.
 
 This is a local server that makes outbound HTTPS requests to the market feed.
 If the UI loads but quotes/paper fills do not arrive, allow
-`server/rust/target/release/acb-market-server` in your outbound firewall
+`server/rust/target/release/markt-server` in your outbound firewall
 (LuLu, Little Snitch, etc.). The proxy and paper engine both use that binary.
 
 ## Data and limitations
@@ -191,4 +191,4 @@ If the UI loads but quotes/paper fills do not arrive, allow
 The charts use **TradingView Lightweight Charts** 5.0.9, licensed under
 Apache-2.0. See `THIRD_PARTY_NOTICES.md` and `licenses/Apache-2.0.txt`.
 
-The ACB Market application code has no runtime npm dependencies.
+The MARKT application code has no runtime npm dependencies.

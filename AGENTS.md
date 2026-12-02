@@ -1,6 +1,6 @@
-# ACB Market — agent guide
+# MARKT — agent guide
 
-This repository is the ACB Market website: a local-first market terminal with
+This repository is the MARKT website: a local-first market terminal with
 live charts, an NSE/BSE dashboard, option chain, OI tracker, news, and a
 cash-equity paper-trading simulator.
 

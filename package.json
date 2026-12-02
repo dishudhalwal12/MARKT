@@ -1,8 +1,8 @@
 {
-  "name": "acb-market",
+  "name": "markt",
   "version": "1.0.0",
   "private": true,
-  "description": "Local-first ACB Market charts, market dashboard, option chain, OI tracker, news, and paper trading.",
+  "description": "Local-first MARKT charts, market dashboard, option chain, OI tracker, news, and paper trading.",
   "type": "module",
   "repository": {
     "type": "git",
