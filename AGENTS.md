@@ -1,6 +1,6 @@
-# ACB Market — agent guide
+# MARKT — agent guide
 
-This repository is the ACB Market website: a local-first market terminal with
+This repository is the MARKT website: a local-first market terminal with
 live charts, an NSE/BSE dashboard, option chain, OI tracker, news, and a
 cash-equity paper-trading simulator.
 
@@ -21,8 +21,8 @@ Lightweight Charts file is the only third-party browser runtime.
 ## Structure
 
 ```text
-public/            browser app: HTML, CSS, JS, vendored charts
-public/assets/     css/, js/, and vendor/ after the tidy-up
+public/            browser shell: HTML/CSS + vendored charts
+public/assets/     css/, vendor/, and compiled wasm/
 frontend/          Rust/WASM browser application
 public/assets/wasm/ compiled frontend (committed so the server runs standalone)
 server/rust/       Rust server: static files, /api proxy, paper trading

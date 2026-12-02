@@ -74,6 +74,20 @@ pub struct Quote {
     pub at: Option<i64>,
 }
 
+#[derive(Clone, Debug)]
+pub struct Tick {
+    pub t: i64,
+    pub p: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct IvSpec {
+    pub label: String,
+    pub n: i64,
+    pub unit: char,
+    pub sec: i64,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Bar {
     #[serde(default)]
@@ -97,6 +111,8 @@ pub struct Pane {
     pub overlays: HashMap<String, JsValue>,
     pub pane_sig: String,
     pub bars: Vec<Bar>,
+    pub base: Vec<Bar>,
+    pub gen: u64,
     pub more: bool,
     pub loading: bool,
     pub symbol: Symbol,
@@ -146,6 +162,8 @@ pub struct App {
     pub paper_last_estimate: String,
     pub live_source: Option<web_sys::EventSource>,
     pub paper_source: Option<web_sys::EventSource>,
+    pub iv_spec: Option<IvSpec>,
+    pub ticks: HashMap<String, Vec<Tick>>,
 }
 
 impl App {
@@ -187,6 +205,8 @@ impl App {
             paper_last_estimate: String::new(),
             live_source: None,
             paper_source: None,
+            iv_spec: None,
+            ticks: HashMap::new(),
         }
     }
 

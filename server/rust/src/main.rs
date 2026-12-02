@@ -1,4 +1,4 @@
-//! ACB Market local server: static frontend + reverse proxy for marketseasy.in
+//! MARKT local server: static frontend + reverse proxy for marketseasy.in
 //! + the paper-trading engine.
 
 mod paper;
@@ -57,10 +57,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let public = find_public_dir()?;
     let root = public.parent().unwrap_or_else(|| Path::new("."));
-    let data_dir = env::var("ACB_DATA_DIR")
+    let data_dir = env::var("MARKT_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| root.join("data"));
-    let upstream = env::var("ACB_UPSTREAM")
+    let upstream = env::var("MARKT_UPSTREAM")
         .unwrap_or_else(|_| DEFAULT_UPSTREAM.into())
         .trim_end_matches('/')
         .to_string();
@@ -120,7 +120,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &host
     };
     println!();
-    println!("  ACB Market");
+    println!("  MARKT");
     println!("  Local:    http://{shown_host}:{port}");
     if ip == IpAddr::V4(Ipv4Addr::UNSPECIFIED) {
         println!("  Network:  http://<this-machine-ip>:{port}");
@@ -489,7 +489,7 @@ fn mime_type(path: &Path) -> &'static str {
 fn find_public_dir() -> Result<PathBuf, IoError> {
     let mut candidates = Vec::new();
 
-    if let Ok(dir) = env::var("ACB_PUBLIC_DIR") {
+    if let Ok(dir) = env::var("MARKT_PUBLIC_DIR") {
         candidates.push(PathBuf::from(dir));
     }
     if let Ok(cwd) = env::current_dir() {
@@ -518,6 +518,6 @@ fn find_public_dir() -> Result<PathBuf, IoError> {
 
     Err(IoError::new(
         ErrorKind::NotFound,
-        "could not find public/ (set ACB_PUBLIC_DIR to the ACB Market public directory)",
+        "could not find public/ (set MARKT_PUBLIC_DIR to the MARKT public directory)",
     ))
 }

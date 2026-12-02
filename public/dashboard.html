@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ACB Market — dashboard</title>
-<meta name="description" content="ACB Market — live index quotes and NSE option chain.">
+<title>MARKT — dashboard</title>
+<meta name="description" content="MARKT — live index quotes and NSE option chain.">
 <link rel="icon" href="/favicon.svg">
 <link rel="stylesheet" href="/assets/css/styles.css">
 </head>
@@ -23,7 +23,7 @@
     </button>
     <a class="brand" href="#/">
       <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M4 17l5-6 4 3 7-9"/></svg></span>
-      ACB<span style="font-weight:400;font-size:11px;letter-spacing:.22em;color:var(--dim);margin-left:5px">MARKET</span>
+      MARKT
     </a>
     <nav class="nav" id="nav">
       <a href="/" data-tab="charts">Charts</a>
@@ -138,14 +138,14 @@
 
 <footer>
   <div class="wrap row">
-    <div>ACB Market · data via public market feeds (Yahoo Finance, Upstox).
+    <div>MARKT · data via public market feeds (Yahoo Finance, Upstox).
       Personal analysis only — not a licensed market-data feed, not for order execution.</div>
     <div class="mono" id="foot-stat">—</div>
   </div>
 </footer>
 
 <script type="module">
-  import init, { start } from '/assets/wasm/acb_frontend.js';
+  import init, { start } from '/assets/wasm/markt_frontend.js';
   init().then(start);
 </script>
 </body>

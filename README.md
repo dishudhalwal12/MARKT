@@ -1,4 +1,4 @@
-# ACB Market
+# MARKT
 
 Local-first market terminal for Indian markets: live charts, an NSE/BSE
 dashboard, option chain, OI tracker, market news, and a cash-equity paper
@@ -9,7 +9,7 @@ server proxies public `marketseasy.in` endpoints so the upstream's missing CORS
 headers do not block the page.
 
 > Personal analysis only. Not a licensed market-data feed. Not for order
-> execution. Not affiliated with ACB or Marketseasy.
+> execution. Not affiliated with Marketseasy.
 
 ## Quick start
 
@@ -61,7 +61,7 @@ HOST=0.0.0.0 npm start
 ```
 
 Then open `http://<this-machine-ip>:5173/` from the other device. If it does
-not connect, allow `acb-market-server` through the macOS firewall
+not connect, allow `markt-server` through the macOS firewall
 (**System Settings → Network → Firewall**) or your outbound firewall (LuLu,
 Little Snitch, etc.).
 
@@ -75,7 +75,14 @@ account. Keep it on a trusted network.
 
 - Symbol search, watchlist categories, and click-to-load rows for indices,
   Indian/US stocks, F&O, MCX, forex, and crypto.
-- Timeframes `1m`, `5m`, `15m`, `30m`, `1h`, `1D`, `1W`, `1M`.
+- Timeframes `1s`, `5s`, `1m`, `5m`, `15m` on the pill row (keys `1`–`7`:
+  1s, 5s, 1m, 5m, 15m, 1h, 1D).
+- **Custom intervals** — the `Custom` menu takes any length and unit (seconds,
+  minutes, hours, days, weeks, months), so 2m, 7m, 90m, 3h, and 2D charts all work.
+  Feed-native lengths (1/2/3/5/10/15/30/45m, 1–4h, 1D, 1W, 1M, 3M) come straight
+  from upstream; anything else is aggregated from the finest feed interval that
+  divides it, with intraday buckets anchored to the 09:15 IST open. The choice is
+  remembered in `localStorage`.
 - Candles, bars, line, and area chart types.
 - Volume, EMA 20/50, SMA 200, Bollinger Bands, VWAP, RSI, and MACD.
 - Ranges, backward paging with `before=`, go-to-realtime, crosshair OHLC,
@@ -153,8 +160,8 @@ account. Keep it on a trusted network.
 |---|---|---|
 | `PORT` | `5173` | HTTP port |
 | `HOST` | `127.0.0.1` | Bind address; use `0.0.0.0` for LAN |
-| `ACB_UPSTREAM` | `https://marketseasy.in` | Upstream API origin |
-| `ACB_DATA_DIR` | `<repo>/data` | SQLite and runtime data directory |
+| `MARKT_UPSTREAM` | `https://marketseasy.in` | Upstream API origin |
+| `MARKT_DATA_DIR` | `<repo>/data` | SQLite and runtime data directory |
 
 ## Scripts
 
@@ -188,7 +195,7 @@ They are intentionally not tracked, packaged, or deployed.
 
 This is a local server that makes outbound HTTPS requests to the market feed.
 If the UI loads but quotes/paper fills do not arrive, allow
-`server/rust/target/release/acb-market-server` in your outbound firewall
+`server/rust/target/release/markt-server` in your outbound firewall
 (LuLu, Little Snitch, etc.). The proxy and paper engine both use that binary.
 
 ## Data and limitations
@@ -197,6 +204,11 @@ If the UI loads but quotes/paper fills do not arrive, allow
   limited by what the upstream returns; the chart pages backwards with
   `before=` when it can.
 - Index bars carry `v: 0`, so the volume histogram is hidden for indices.
+- The feed accepts only a fixed whitelist of intervals and rejects anything below
+  one minute, so **`1s`/`5s` candles have no history**: they are built from live
+  price samples (~3 s resolution) kept in memory, start empty, only fill while the
+  market is open, and reset on reload. Short sampling gaps are held flat so the
+  time axis keeps its true scale.
 - Drawing tools beyond a horizontal line, alerts, replay, and the upstream AI
   analysis are not cloned; those buttons are disabled on purpose.
 - The paper account is local and simulated. All prices are indicative.
@@ -207,4 +219,4 @@ If the UI loads but quotes/paper fills do not arrive, allow
 The charts use **TradingView Lightweight Charts** 5.0.9, licensed under
 Apache-2.0. See `THIRD_PARTY_NOTICES.md` and `licenses/Apache-2.0.txt`.
 
-The ACB Market application code has no runtime npm dependencies.
+The MARKT application code has no runtime npm dependencies.

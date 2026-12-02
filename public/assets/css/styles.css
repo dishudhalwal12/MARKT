@@ -149,7 +149,7 @@ footer a{color:var(--acc2)}
   .stamp{margin-left:0;text-align:left;width:100%}
 }
 
-/* ---- ACB Market theme override: OLED black, off-white, green, red only ---- */
+/* ---- MARKT theme override: OLED black, off-white, green, red only ---- */
 :root{
   --bg:#000;--bg2:#000;--panel:#000;--panel2:rgba(255,255,255,.07);
   --line:rgba(245,245,247,.13);--txt:#f5f5f7;--dim:rgba(245,245,247,.58);--dim2:rgba(245,245,247,.34);

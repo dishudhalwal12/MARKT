@@ -10,5 +10,5 @@
 - License text: [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt)
 - Upstream: https://github.com/tradingview/lightweight-charts
 
-The vendored file is unmodified except for being served from the ACB Market
+The vendored file is unmodified except for being served from the MARKT
 static directory.

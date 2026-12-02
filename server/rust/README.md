@@ -1,6 +1,6 @@
 # Rust server
 
-The full ACB Market server: static file hosting, the `marketseasy.in` API
+The full MARKT server: static file hosting, the `marketseasy.in` API
 proxy (including SSE), and the paper-trading engine backed by SQLite. The
 browser application is the Rust/WASM build in `frontend/`, served from
 `public/assets/wasm/`.
@@ -30,13 +30,13 @@ The default address is <http://127.0.0.1:5173/>. Pass a port argument or set
 |---|---|---|
 | `PORT` | `5173` | HTTP port |
 | `HOST` | `127.0.0.1` | Bind address (`0.0.0.0` for LAN) |
-| `ACB_UPSTREAM` | `https://marketseasy.in` | Upstream API origin |
-| `ACB_PUBLIC_DIR` | `<repo>/public` | Static browser app |
-| `ACB_DATA_DIR` | `<repo>/data` | SQLite and runtime data |
-| `ACB_RUST_BIN` | built binary | Launcher-only: copy/run the fresh build at this path (useful for an allow-listed firewall path) |
+| `MARKT_UPSTREAM` | `https://marketseasy.in` | Upstream API origin |
+| `MARKT_PUBLIC_DIR` | `<repo>/public` | Static browser app |
+| `MARKT_DATA_DIR` | `<repo>/data` | SQLite and runtime data |
+| `MARKT_RUST_BIN` | built binary | Launcher-only: copy/run the fresh build at this path (useful for an allow-listed firewall path) |
 
-The paper database is `$ACB_DATA_DIR/paper.db`. It uses the same schema as the
-original Node engine, so an existing account carries over.
+The paper database is `$MARKT_DATA_DIR/paper.db`. It uses the same schema as the
+original engine, so an existing account carries over.
 
 ## What is implemented
 
@@ -65,5 +65,5 @@ grouping, and position accounting.
 - The paper engine is a simulator. It never places a real order.
 - The proxy follows upstream responses; it does not add CORS headers.
 - On macOS, outbound firewalls such as LuLu can block a newly built unsigned
-  binary. Allow `server/rust/target/release/acb-market-server` (or disable the
+  binary. Allow `server/rust/target/release/markt-server` (or disable the
   block for this app) if the UI loads but live data/paper quotes do not.

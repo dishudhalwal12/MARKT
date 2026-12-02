@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ACB Market — Live Charts</title>
+<title>MARKT — Live Charts</title>
 <link rel="icon" href="/favicon.svg">
 <link rel="stylesheet" href="/assets/css/styles.css">
 <link rel="stylesheet" href="/assets/css/charts.css">
@@ -20,7 +20,7 @@
 
 <main class="charts-main">
   <div class="page-head">
-    <a class="wordmark" href="/">ACB<span>MARKET</span></a>
+    <a class="wordmark" href="/">MARKT</a>
     <h1>Live Charts</h1>
     <div class="cat-pills" id="cats">
       <button data-cat="popular" class="on">Popular</button>
@@ -45,15 +45,52 @@
         <div class="sym-drop hidden" id="symDrop"></div>
       </div>
 
-      <div class="pills tf" id="tf">
-        <button data-iv="1m">1m</button>
-        <button data-iv="5m">5m</button>
-        <button data-iv="15m" class="on">15m</button>
-        <button data-iv="30m">30m</button>
-        <button data-iv="1h">1h</button>
-        <button data-iv="1D">1D</button>
-        <button data-iv="1W">1W</button>
-        <button data-iv="1M">1M</button>
+      <div class="tf-group">
+        <div class="pills tf" id="tf">
+          <button data-iv="1s">1s</button>
+          <button data-iv="5s">5s</button>
+          <button data-iv="1m">1m</button>
+          <button data-iv="5m">5m</button>
+          <button data-iv="15m" class="on">15m</button>
+        </div>
+        <button class="tb iv-btn" id="ivBtn" title="Any interval — seconds, minutes, hours, days">
+          <span id="ivLabel">Custom</span>
+          <svg class="chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="menu iv-menu hidden" id="ivMenu">
+          <div class="lbl">Custom interval</div>
+          <div class="iv-form">
+            <input id="ivN" type="number" min="1" max="1000" step="1" value="2" inputmode="numeric" aria-label="Interval length">
+            <select id="ivUnit" aria-label="Interval unit">
+              <option value="s">seconds</option>
+              <option value="m" selected>minutes</option>
+              <option value="h">hours</option>
+              <option value="D">days</option>
+              <option value="W">weeks</option>
+              <option value="M">months</option>
+            </select>
+            <button id="ivApply" class="iv-go">Set</button>
+          </div>
+          <div class="iv-hint">Any length — 2m, 7m, 90m, 3h, 2D. Seconds build from live ticks.</div>
+          <div class="sep"></div>
+          <div class="lbl">Quick picks</div>
+          <div class="iv-quick" id="ivQuick">
+            <button data-iv="30s">30s</button>
+            <button data-iv="2m">2m</button>
+            <button data-iv="3m">3m</button>
+            <button data-iv="10m">10m</button>
+            <button data-iv="30m">30m</button>
+            <button data-iv="45m">45m</button>
+            <button data-iv="1h">1h</button>
+            <button data-iv="2h">2h</button>
+            <button data-iv="3h">3h</button>
+            <button data-iv="4h">4h</button>
+            <button data-iv="1D">1D</button>
+            <button data-iv="2D">2D</button>
+            <button data-iv="1W">1W</button>
+            <button data-iv="1M">1M</button>
+          </div>
+        </div>
       </div>
 
       <div class="menu-wrap">
@@ -235,7 +272,7 @@
 
 <script src="/assets/vendor/lightweight-charts.js"></script>
 <script type="module">
-  import init, { start } from '/assets/wasm/acb_frontend.js';
+  import init, { start } from '/assets/wasm/markt_frontend.js';
   init().then(start);
 </script>
 </body>

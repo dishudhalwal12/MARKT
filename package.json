@@ -1,8 +1,8 @@
 {
-  "name": "acb-market",
+  "name": "markt",
   "version": "1.0.0",
   "private": true,
-  "description": "Local-first ACB Market terminal: Rust server, Rust/WASM frontend, market data proxy, and paper trading.",
+  "description": "Local-first MARKT terminal: Rust server, Rust/WASM frontend, market data proxy, and paper trading.",
   "type": "module",
   "repository": {
     "type": "git",

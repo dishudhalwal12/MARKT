@@ -113,6 +113,12 @@ pub fn set_input_value(selector: &str, value: &str) {
     }
 }
 
+pub fn select_value(selector: &str) -> Option<String> {
+    qs(selector)
+        .and_then(|el| el.dyn_into::<web_sys::HtmlSelectElement>().ok())
+        .map(|el| el.value())
+}
+
 pub fn set_select_value(selector: &str, value: &str) {
     if let Some(el) = qs(selector).and_then(|el| el.dyn_into::<web_sys::HtmlSelectElement>().ok()) {
         el.set_value(value);
@@ -224,6 +230,14 @@ fn ist(ts: i64) -> chrono::DateTime<chrono::FixedOffset> {
 
 pub fn fmt_time(ts: i64) -> String {
     ist(ts).format("%H:%M").to_string()
+}
+
+pub fn fmt_time_sec(ts: i64, seconds: bool) -> String {
+    if seconds {
+        ist(ts).format("%H:%M:%S").to_string()
+    } else {
+        ist(ts).format("%H:%M").to_string()
+    }
 }
 
 pub fn fmt_date(ts: i64) -> String {

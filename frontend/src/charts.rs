@@ -13,6 +13,211 @@ use web_sys::{Element, HtmlElement};
 
 use crate::{chart_api as api, state::*, util::*};
 
+const UNIT_SECONDS: [(char, i64); 6] = [
+    ('s', 1), ('m', 60), ('h', 3600), ('D', 86400), ('W', 604800), ('M', 2592000),
+];
+const NATIVE_IV: [&str; 16] = ["1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h", "1D", "1W", "1M", "3M"];
+const TF_PRESETS: [&str; 5] = ["1s", "5s", "1m", "5m", "15m"];
+const BASE_IVS: [&str; 12] = ["45m", "30m", "15m", "10m", "5m", "3m", "2m", "1m", "4h", "3h", "2h", "1h"];
+const SESSION_ANCHOR: i64 = 13500;
+const TICK_KEEP: i64 = 6 * 3600;
+
+#[derive(Clone)]
+struct IntervalPlan {
+    kind: &'static str,
+    spec: IvSpec,
+    src_iv: String,
+}
+
+fn parse_iv(raw: &str) -> Option<IvSpec> {
+    let text = raw.trim();
+    let split = text.find(|character: char| !character.is_ascii_digit())?;
+    let n = text[..split].parse::<i64>().ok()?;
+    if n <= 0 || n > 1000 || split + 1 != text.len() {
+        return None;
+    }
+    let unit = text.chars().last()?;
+    let unit_seconds = UNIT_SECONDS.iter().find(|(id, _)| *id == unit)?.1;
+    Some(IvSpec {
+        label: format!("{n}{unit}"),
+        n,
+        unit,
+        sec: n * unit_seconds,
+    })
+}
+
+fn iv_seconds(iv: &str) -> i64 {
+    parse_iv(iv).map(|spec| spec.sec).unwrap_or(0)
+}
+
+fn bucket_start(t: i64, spec: &IvSpec) -> i64 {
+    if spec.unit == 'M' {
+        let offset = chrono::FixedOffset::east_opt(0).unwrap();
+        let date = chrono::DateTime::from_timestamp(t, 0)
+            .unwrap_or_default()
+            .with_timezone(&offset);
+        let months = date.year() as i64 * 12 + date.month0() as i64;
+        let k = (months / spec.n) * spec.n;
+        return chrono::Utc
+            .with_ymd_and_hms((k / 12) as i32, (k % 12) as u32 + 1, 1, 0, 0, 0)
+            .single()
+            .map(|value| value.timestamp())
+            .unwrap_or(t);
+    }
+    if spec.unit == 'D' {
+        return (t / 86400) * 86400;
+    }
+    if spec.unit == 'W' {
+        return ((t + 345600) / 604800) * 604800 - 345600;
+    }
+    let day = (t / 86400) * 86400;
+    day + SESSION_ANCHOR + ((t - day - SESSION_ANCHOR) / spec.sec) * spec.sec
+}
+
+fn base_iv_for(spec: &IvSpec) -> String {
+    if spec.unit == 'M' {
+        return "1M".into();
+    }
+    if spec.unit == 'W' {
+        return "1W".into();
+    }
+    if spec.unit == 'D' {
+        return "1D".into();
+    }
+    let mut fits: Vec<&str> = BASE_IVS
+        .iter()
+        .copied()
+        .filter(|iv| spec.sec % iv_seconds(iv) == 0)
+        .collect();
+    fits.sort_by_key(|iv| -iv_seconds(iv));
+    fits.first().copied().unwrap_or("1m").to_string()
+}
+
+fn interval_plan(app: &App) -> IntervalPlan {
+    let spec = app
+        .iv_spec
+        .clone()
+        .or_else(|| parse_iv(&app.iv))
+        .unwrap_or_else(|| parse_iv("15m").unwrap());
+    if spec.unit == 's' && spec.sec < 60 {
+        return IntervalPlan { kind: "ticks", spec, src_iv: "1m".into() };
+    }
+    if NATIVE_IV.contains(&spec.label.as_str()) {
+        return IntervalPlan { kind: "native", src_iv: spec.label.clone(), spec };
+    }
+    let src_iv = base_iv_for(&spec);
+    IntervalPlan { kind: "agg", spec, src_iv }
+}
+
+fn aggregate_bars(base: &[Bar], spec: &IvSpec) -> Vec<Bar> {
+    let mut out: Vec<Bar> = Vec::new();
+    for bar in base {
+        let key = bucket_start(bar.time, spec);
+        if let Some(last) = out.last_mut() {
+            if key == last.time {
+                if bar.high > last.high {
+                    last.high = bar.high;
+                }
+                if bar.low < last.low {
+                    last.low = bar.low;
+                }
+                last.close = bar.close;
+                last.volume += bar.volume;
+                continue;
+            }
+            if key < last.time {
+                continue;
+            }
+        }
+        out.push(Bar {
+            time: key,
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+            close: bar.close,
+            volume: bar.volume,
+        });
+    }
+    out
+}
+
+fn record_tick(app: &Rc<RefCell<App>>, id: &str, t: i64, price: f64) -> bool {
+    if id.is_empty() || !price.is_finite() || price <= 0.0 {
+        return false;
+    }
+    let mut state = app.borrow_mut();
+    let ticks = state.ticks.entry(id.to_string()).or_default();
+    if let Some(last) = ticks.last() {
+        if t < last.t {
+            return false;
+        }
+        if last.p == price && t - last.t < 1 {
+            return false;
+        }
+    }
+    ticks.push(Tick { t, p: price });
+    let cut = t - TICK_KEEP;
+    let drop = ticks.iter().position(|tick| tick.t >= cut).unwrap_or(ticks.len());
+    if drop > 0 {
+        ticks.drain(0..drop);
+    }
+    if ticks.len() > 5000 {
+        let excess = ticks.len() - 5000;
+        ticks.drain(0..excess);
+    }
+    true
+}
+
+fn bars_from_ticks(app: &App, id: &str, spec: &IvSpec) -> Vec<Bar> {
+    let Some(ticks) = app.ticks.get(id) else { return Vec::new() };
+    if ticks.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<Bar> = Vec::new();
+    for tick in ticks {
+        let key = bucket_start(tick.t, spec);
+        if let Some(last) = out.last_mut() {
+            if key == last.time {
+                if tick.p > last.high {
+                    last.high = tick.p;
+                }
+                if tick.p < last.low {
+                    last.low = tick.p;
+                }
+                last.close = tick.p;
+                continue;
+            }
+            if key > last.time {
+                let gap = (key - last.time) / spec.sec;
+                if gap > 1 && gap <= 10 {
+                    let mut fills = Vec::new();
+                    for step in 1..gap {
+                        let time = last.time + step * spec.sec;
+                        let close = last.close;
+                        fills.push(Bar { time, open: close, high: close, low: close, close, volume: 0.0 });
+                    }
+                    out.extend(fills);
+                }
+            }
+        }
+        out.push(Bar { time: key, open: tick.p, high: tick.p, low: tick.p, close: tick.p, volume: 0.0 });
+    }
+    out
+}
+
+fn apply_time_scale(app: &Rc<RefCell<App>>, chart: &JsValue) {
+    let spec = app
+        .borrow()
+        .iv_spec
+        .clone()
+        .or_else(|| parse_iv(&app.borrow().iv))
+        .unwrap_or_else(|| parse_iv("15m").unwrap());
+    let intraday = matches!(spec.unit, 's' | 'm' | 'h');
+    let seconds = spec.sec < 60;
+    let options = json!({"timeVisible": intraday, "secondsVisible": seconds});
+    api::call1(&api::chart_time_scale(chart), "applyOptions", &api::to_js(&options));
+}
+
 #[derive(Clone)]
 struct Spec {
     id: &'static str,
@@ -29,6 +234,13 @@ pub fn init() {
     install(app.clone());
     load_mine(&app);
     load_colors(&app);
+    let saved_iv = storage_get("markt.iv").or_else(|| storage_get("acb.iv"));
+    if let Some(spec) = saved_iv.as_deref().and_then(parse_iv) {
+        app.borrow_mut().iv = spec.label.clone();
+        app.borrow_mut().iv_spec = Some(spec);
+    } else {
+        app.borrow_mut().iv_spec = parse_iv("15m");
+    }
     init_menus(&app);
 
     if let Some(grid) = qs("#chartsGrid") {
@@ -65,11 +277,14 @@ pub fn init() {
         let mut tick: u32 = 0;
         move || {
             tick += 1;
-            let (count, active) = {
+            let (count, active, ticks_mode) = {
                 let state = app.borrow();
-                (state.panes.len(), state.active)
+                (state.panes.len(), state.active, interval_plan(&state).kind == "ticks")
             };
             for index in 0..count {
+                if ticks_mode && index == active {
+                    continue;
+                }
                 if index == active || tick % 3 == 0 {
                     poll_latest(app.clone(), index);
                 }
@@ -79,12 +294,21 @@ pub fn init() {
 
     set_interval(1_000, {
         let app = app.clone();
-        move || update_clock(&app)
+        move || {
+            let active = app.borrow().active;
+            let ticks_mode = { interval_plan(&app.borrow()).kind == "ticks" };
+            if ticks_mode && !document().hidden() {
+                poll_latest(app.clone(), active);
+            }
+            update_clock(&app);
+        }
     });
 }
 
 fn load_mine(app: &Rc<RefCell<App>>) {
-    let raw = storage_get("acb.mine").or_else(|| storage_get("me.mine"));
+    let raw = storage_get("markt.mine")
+        .or_else(|| storage_get("acb.mine"))
+        .or_else(|| storage_get("me.mine"));
     let Some(raw) = raw else { return };
     let Ok(value) = serde_json::from_str::<Value>(&raw) else { return };
     let Some(rows) = value.as_array() else { return };
@@ -108,7 +332,7 @@ fn load_mine(app: &Rc<RefCell<App>>) {
 }
 
 fn load_colors(app: &Rc<RefCell<App>>) {
-    if let Some(raw) = storage_get("acb.indColors") {
+    if let Some(raw) = storage_get("markt.indColors").or_else(|| storage_get("acb.indColors")) {
         if let Ok(colors) = serde_json::from_str::<HashMap<String, String>>(&raw) {
             app.borrow_mut().ind_colors = colors;
         }
@@ -118,7 +342,7 @@ fn load_colors(app: &Rc<RefCell<App>>) {
 fn save_mine(app: &Rc<RefCell<App>>) {
     let mine = app.borrow().mine.clone();
     if let Ok(text) = serde_json::to_string(&mine) {
-        storage_set("acb.mine", &text);
+        storage_set("markt.mine", &text);
     }
 }
 
@@ -347,17 +571,24 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     let Ok(element) = element.dyn_into::<HtmlElement>() else { return };
     let _ = element.set_class_name("pane");
     element.set_inner_html(
-        r#"<div class="pane-head"><span class="ps"></span><span class="pn"></span><span class="pp"></span><span class="pc"></span></div><div class="pane-ohlc"></div>"#,
+        r#"<div class="pane-head"><span class="ps"></span><span class="pn"></span><span class="pp"></span><span class="pc"></span></div><div class="pane-ohlc"></div><div class="pane-note hidden"></div>"#,
     );
     let _ = grid.append_child(&element);
 
     let app_tick = app.clone();
     let tick = Closure::wrap(Box::new(move |time: f64, kind: i32| -> JsValue {
-        let iv = app_tick.borrow().iv.clone();
+        let spec = app_tick
+            .borrow()
+            .iv_spec
+            .clone()
+            .or_else(|| parse_iv(&app_tick.borrow().iv))
+            .unwrap_or_else(|| parse_iv("15m").unwrap());
         let ms = (time * 1000.0) as i64;
-        let text = if is_intraday(&iv) {
+        let intraday = matches!(spec.unit, 's' | 'm' | 'h');
+        let seconds = spec.sec < 60;
+        let text = if intraday {
             if kind >= 3 {
-                fmt_time(ms)
+                fmt_time_sec(ms, seconds)
             } else {
                 fmt_date(ms)
             }
@@ -371,6 +602,7 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
 
     let options = api::chart_options_with_formatter(tick.as_ref());
     let chart = api::create_chart(&element, &options);
+    apply_time_scale(app, &chart);
     let index = app.borrow().panes.len();
 
     let app_cross = app.clone();
@@ -399,6 +631,8 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
         overlays: HashMap::new(),
         pane_sig: String::new(),
         bars: Vec::new(),
+        base: Vec::new(),
+        gen: 0,
         more: false,
         loading: false,
         symbol: meta,
@@ -666,17 +900,39 @@ fn paint_pane_ohlc(app: &Rc<RefCell<App>>, index: usize, bar: Bar) {
 }
 
 fn load_bars(app: Rc<RefCell<App>>, index: usize, more: bool) {
-    let (symbol_id, iv, first_time, loading) = {
+    let (symbol_id, plan, gen, loading, base_first) = {
         let state = app.borrow();
         let Some(pane) = state.panes.get(index) else { return };
         (
             pane.symbol.id.clone(),
-            state.iv.clone(),
-            pane.bars.first().map(|bar| bar.time),
+            interval_plan(&state),
+            pane.gen,
             pane.loading,
+            pane.base.first().map(|bar| bar.time),
         )
     };
-    if loading {
+    if more && loading {
+        return;
+    }
+    if plan.kind == "ticks" {
+        let bars = {
+            let state = app.borrow();
+            bars_from_ticks(&state, &symbol_id, &plan.spec)
+        };
+        if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
+            if pane.gen != gen {
+                return;
+            }
+            pane.base.clear();
+            pane.bars = bars;
+            pane.more = false;
+            pane.loading = false;
+        }
+        paint_data(&app, index);
+        let range = app.borrow().range.clone();
+        apply_range(&app, index, &range, false);
+        paint_pane_head(&app, index);
+        paint_pane_note(&app, index);
         return;
     }
     if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
@@ -686,96 +942,139 @@ fn load_bars(app: Rc<RefCell<App>>, index: usize, more: bool) {
         let mut url = format!(
             "/api/charts/bars?id={}&iv={}",
             encode(&symbol_id),
-            encode(&iv)
+            encode(&plan.src_iv)
         );
         if more {
-            if let Some(first) = first_time {
+            if let Some(first) = base_first {
                 url.push_str(&format!("&before={}", first * 1000));
             }
         }
         let result = fetch_json(&url).await;
-        let mut state = app.borrow_mut();
-        let Some(pane) = state.panes.get_mut(index) else { return };
-        if pane.symbol.id != symbol_id {
-            pane.loading = false;
+        let current_gen = {
+            let state = app.borrow();
+            state.panes.get(index).map(|pane| pane.gen).unwrap_or(u64::MAX)
+        };
+        if current_gen != gen {
             return;
         }
         match result {
             Ok(value) => {
-                let mut bars: Vec<Bar> = value
+                if let Some(error) = value.get("error").and_then(Value::as_str) {
+                    let message = value
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map(|message| format!("feed: {error} — {message}"))
+                        .unwrap_or_else(|| format!("feed: {error}"));
+                    set_pane_error(&app, index, &message);
+                    paint_pane_note(&app, index);
+                    if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
+                        pane.loading = false;
+                    }
+                    return;
+                }
+                let mut raw: Vec<Bar> = value
                     .get("bars")
                     .and_then(Value::as_array)
-                    .map(|rows| {
-                        rows.iter()
-                            .filter_map(|row| {
-                                Some(Bar {
-                                    time: row.get("t").and_then(Value::as_i64)? / 1000,
-                                    open: row.get("o").and_then(Value::as_f64)?,
-                                    high: row.get("h").and_then(Value::as_f64)?,
-                                    low: row.get("l").and_then(Value::as_f64)?,
-                                    close: row.get("c").and_then(Value::as_f64)?,
-                                    volume: row.get("v").and_then(Value::as_f64).unwrap_or(0.0),
-                                })
-                            })
-                            .collect()
-                    })
+                    .map(|rows| rows.iter().filter_map(parse_bar).collect())
                     .unwrap_or_default();
-                bars.sort_by_key(|bar| bar.time);
-                if bars.is_empty() {
-                    pane.loading = false;
+                raw.sort_by_key(|bar| bar.time);
+                let derive = |base: &[Bar]| {
+                    if plan.kind == "agg" {
+                        aggregate_bars(base, &plan.spec)
+                    } else {
+                        base.to_vec()
+                    }
+                };
+                if raw.is_empty() {
+                    if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
+                        pane.base.clear();
+                        pane.bars.clear();
+                        pane.loading = false;
+                    }
+                    paint_data(&app, index);
+                    paint_pane_head(&app, index);
+                    paint_pane_note(&app, index);
                     return;
                 }
                 if more {
-                    let have: HashSet<i64> = pane.bars.iter().map(|bar| bar.time).collect();
-                    let older: Vec<Bar> = bars
+                    let (have, prev_len) = {
+                        let state = app.borrow();
+                        let Some(pane) = state.panes.get(index) else { return };
+                        (
+                            pane.base.iter().map(|bar| bar.time).collect::<HashSet<_>>(),
+                            pane.bars.len(),
+                        )
+                    };
+                    let older: Vec<Bar> = raw
                         .into_iter()
                         .filter(|bar| !have.contains(&bar.time))
                         .collect();
                     if older.is_empty() {
-                        pane.more = false;
-                        pane.loading = false;
+                        if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
+                            pane.more = false;
+                            pane.loading = false;
+                        }
                         return;
                     }
-                    let added = older.len();
-                    let mut combined = older;
-                    combined.extend(pane.bars.iter().cloned());
-                    pane.bars = combined;
-                    pane.more = value.get("more").and_then(Value::as_bool).unwrap_or(false);
-                    let chart = pane.chart.clone();
-                    let range = api::visible_range(&chart);
-                    let from = api::get(&range, "from").as_f64();
-                    let to = api::get(&range, "to").as_f64();
-                    drop(state);
+                    let (bars, added, chart) = {
+                        let mut state = app.borrow_mut();
+                        let Some(pane) = state.panes.get_mut(index) else { return };
+                        let mut base = older;
+                        base.extend(pane.base.iter().cloned());
+                        pane.base = base;
+                        pane.bars = derive(&pane.base);
+                        pane.more = value.get("more").and_then(Value::as_bool).unwrap_or(false);
+                        pane.loading = false;
+                        (
+                            pane.bars.clone(),
+                            pane.bars.len().saturating_sub(prev_len),
+                            pane.chart.clone(),
+                        )
+                    };
+                    let _ = bars;
                     paint_data(&app, index);
-                    if let (Some(from), Some(to)) = (from, to) {
-                        api::set_visible_range(&chart, from + added as f64, to + added as f64);
+                    if added > 0 {
+                        let range = api::visible_range(&chart);
+                        let from = api::get(&range, "from").as_f64();
+                        let to = api::get(&range, "to").as_f64();
+                        if let (Some(from), Some(to)) = (from, to) {
+                            api::set_visible_range(&chart, from + added as f64, to + added as f64);
+                        }
                     }
                 } else {
-                    pane.bars = bars;
-                    pane.more = value.get("more").and_then(Value::as_bool).unwrap_or(false);
-                    drop(state);
+                    if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
+                        pane.base = raw;
+                        pane.bars = derive(&pane.base);
+                        pane.more = value.get("more").and_then(Value::as_bool).unwrap_or(false);
+                        pane.loading = false;
+                    }
                     paint_data(&app, index);
                     let range = app.borrow().range.clone();
                     apply_range(&app, index, &range, false);
                 }
-                let mut state = app.borrow_mut();
-                if let Some(pane) = state.panes.get_mut(index) {
-                    pane.loading = false;
-                }
-                drop(state);
                 paint_pane_head(&app, index);
+                paint_pane_note(&app, index);
             }
             Err(error) => {
-                pane.loading = false;
-                if let Ok(Some(el)) = pane.el.query_selector(".pane-ohlc") {
-                    el.set_inner_html(&format!(
-                        r#"<span style="color:var(--red)">{}</span>"#,
-                        esc(&error)
-                    ));
+                set_pane_error(&app, index, &error);
+                paint_pane_note(&app, index);
+                if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
+                    pane.loading = false;
                 }
             }
         }
     });
+}
+
+fn set_pane_error(app: &Rc<RefCell<App>>, index: usize, message: &str) {
+    let state = app.borrow();
+    let Some(pane) = state.panes.get(index) else { return };
+    if let Ok(Some(element)) = pane.el.query_selector(".pane-ohlc") {
+        element.set_inner_html(&format!(
+            r#"<span style="color:var(--red)">{}</span>"#,
+            esc(message)
+        ));
+    }
 }
 
 fn paint_data(app: &Rc<RefCell<App>>, index: usize) {
@@ -1469,42 +1768,78 @@ fn poll_latest(app: Rc<RefCell<App>>, index: usize) {
     if document().hidden() {
         return;
     }
-    let (symbol_id, iv) = {
+    let (symbol_id, plan, gen) = {
         let state = app.borrow();
         let Some(pane) = state.panes.get(index) else { return };
-        (pane.symbol.id.clone(), state.iv.clone())
+        (pane.symbol.id.clone(), interval_plan(&state), pane.gen)
     };
     spawn_local(async move {
         let url = format!(
             "/api/charts/latest?id={}&iv={}",
             encode(&symbol_id),
-            encode(&iv)
+            encode(&plan.src_iv)
         );
         let Ok(value) = fetch_json(&url).await else { return };
-        let Some(rows) = value.get("bars").and_then(Value::as_array) else { return };
-        let mut changed = false;
-        {
+        let current_gen = {
+            let state = app.borrow();
+            state.panes.get(index).map(|pane| pane.gen).unwrap_or(u64::MAX)
+        };
+        if current_gen != gen {
+            return;
+        }
+        let raw: Vec<Bar> = value
+            .get("bars")
+            .and_then(Value::as_array)
+            .map(|rows| rows.iter().filter_map(parse_bar).collect())
+            .unwrap_or_default();
+        if plan.kind == "ticks" {
+            let last = raw.last().cloned();
+            if let Some(last) = last {
+                let now = now_ms() / 1000;
+                if now - last.time < 300 && record_tick(&app, &symbol_id, now, last.close) {
+                    let bars = {
+                        let state = app.borrow();
+                        bars_from_ticks(&state, &symbol_id, &plan.spec)
+                    };
+                    if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
+                        pane.bars = bars;
+                    }
+                    paint_data(&app, index);
+                    paint_pane_head(&app, index);
+                    paint_pane_note(&app, index);
+                }
+            }
+            return;
+        }
+        let changed = {
             let mut state = app.borrow_mut();
             let Some(pane) = state.panes.get_mut(index) else { return };
-            for row in rows {
-                let Some(bar) = parse_bar(row) else { continue };
-                if let Some(existing) = pane.bars.iter_mut().find(|item| item.time == bar.time) {
+            let mut changed = false;
+            for bar in raw {
+                if let Some(existing) = pane.base.iter_mut().find(|item| item.time == bar.time) {
                     if existing.close != bar.close || existing.high != bar.high || existing.low != bar.low {
                         *existing = bar;
                         changed = true;
                     }
                 } else {
-                    pane.bars.push(bar);
+                    pane.base.push(bar);
                     changed = true;
                 }
             }
             if changed {
-                pane.bars.sort_by_key(|bar| bar.time);
+                pane.base.sort_by_key(|bar| bar.time);
+                pane.bars = if plan.kind == "agg" {
+                    aggregate_bars(&pane.base, &plan.spec)
+                } else {
+                    pane.base.clone()
+                };
             }
-        }
+            changed
+        };
         if changed {
             paint_data(&app, index);
             paint_pane_head(&app, index);
+            paint_pane_note(&app, index);
         }
     });
 }
@@ -1628,6 +1963,8 @@ fn set_pane_symbol(app: &Rc<RefCell<App>>, index: usize, meta: Symbol) {
         let Some(pane) = state.panes.get_mut(index) else { return };
         pane.symbol = meta.clone();
         pane.bars.clear();
+        pane.base.clear();
+        pane.gen = pane.gen.wrapping_add(1);
         pane.quote = None;
         pane.lines.clear();
         pane.paper_lines.clear();
@@ -1975,7 +2312,7 @@ fn init_menus(app: &Rc<RefCell<App>>) {
                 let mut state = app_input.borrow_mut();
                 state.ind_colors.insert(value.clone(), target.value());
                 if let Ok(text) = serde_json::to_string(&state.ind_colors) {
-                    storage_set("acb.indColors", &text);
+                    storage_set("markt.indColors", &text);
                 }
             }
             let count = app_input.borrow().panes.len();
@@ -2024,6 +2361,9 @@ fn init_menus(app: &Rc<RefCell<App>>) {
         if !crate::util::closest(&target, "#layoutMenu, #layoutBtn") {
             hide("#layoutMenu");
         }
+        if !crate::util::closest(&target, "#ivMenu, #ivBtn") {
+            hide("#ivMenu");
+        }
     });
     if let Some(button) = by_id("typeBtn") {
         let app = app.clone();
@@ -2066,22 +2406,100 @@ fn bind_timeframes(app: &Rc<RefCell<App>>) {
     for button in qsa("#tf button") {
         let Some(iv) = dataset(&button, "iv") else { continue };
         let app = app.clone();
-        on_click(&button, move |_event| {
-            app.borrow_mut().iv = iv.clone();
-            for item in qsa("#tf button") {
-                toggle_el_class(&item, "on", dataset(&item, "iv").as_deref() == Some(iv.as_str()));
-            }
-            let count = app.borrow().panes.len();
-            for index in 0..count {
-                if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
-                    pane.bars.clear();
-                    pane.more = false;
-                }
-            }
-            for index in 0..count {
-                load_bars(app.clone(), index, false);
+        on_click(&button, move |_event| set_iv(&app, &iv, false));
+    }
+    for button in qsa("#ivQuick button") {
+        let Some(iv) = dataset(&button, "iv") else { continue };
+        let app = app.clone();
+        on_click(&button, move |_event| set_iv(&app, &iv, true));
+    }
+    if let Some(button) = by_id("ivApply") {
+        let app = app.clone();
+        on_click(&button, move |_event| apply_iv_form(&app));
+    }
+    if let Some(input) = qs("#ivN") {
+        let app = app.clone();
+        on_keydown(&input, move |event| {
+            if event.key() == "Enter" {
+                event.prevent_default();
+                apply_iv_form(&app);
             }
         });
+    }
+    if let Some(button) = by_id("ivBtn") {
+        let app = app.clone();
+        on_click(&button, move |_event| {
+            let _ = &app;
+            hide("#typeMenu");
+            hide("#indMenu");
+            float_menu("#ivMenu", "#ivBtn", 236.0);
+            toggle_class("#ivMenu", "hidden", is_hidden("#ivMenu"));
+            if !is_hidden("#ivMenu") {
+                focus_input("#ivN");
+            }
+        });
+    }
+    paint_iv_buttons(app);
+}
+
+fn paint_iv_buttons(app: &Rc<RefCell<App>>) {
+    let state = app.borrow();
+    let preset = TF_PRESETS.contains(&state.iv.as_str());
+    for item in qsa("#tf button") {
+        toggle_el_class(&item, "on", dataset(&item, "iv").as_deref() == Some(state.iv.as_str()));
+    }
+    if let Some(button) = by_id("ivBtn") {
+        let _ = button.class_list().toggle_with_force("on", !preset);
+    }
+    set_text("#ivLabel", if preset { "Custom" } else { &state.iv });
+    for item in qsa("#ivQuick button") {
+        toggle_el_class(&item, "on", dataset(&item, "iv").as_deref() == Some(state.iv.as_str()));
+    }
+    if !preset {
+        if let Some(spec) = state.iv_spec.as_ref() {
+            set_input_value("#ivN", &spec.n.to_string());
+            set_select_value("#ivUnit", &spec.unit.to_string());
+        }
+    }
+}
+
+fn apply_iv_form(app: &Rc<RefCell<App>>) {
+    let n = input_value("#ivN").trim().parse::<i64>().unwrap_or(0);
+    if n <= 0 {
+        focus_input("#ivN");
+        return;
+    }
+    let unit = select_value("#ivUnit").unwrap_or_else(|| "m".into());
+    set_iv(app, &format!("{n}{unit}"), true);
+}
+
+fn set_iv(app: &Rc<RefCell<App>>, iv: &str, from_menu: bool) {
+    let Some(spec) = parse_iv(iv) else { return };
+    {
+        let mut state = app.borrow_mut();
+        state.iv = spec.label.clone();
+        state.iv_spec = Some(spec);
+    }
+    storage_set("markt.iv", iv);
+    paint_iv_buttons(app);
+    let count = app.borrow().panes.len();
+    for index in 0..count {
+        let chart = {
+            let mut state = app.borrow_mut();
+            let Some(pane) = state.panes.get_mut(index) else { continue };
+            pane.base.clear();
+            pane.bars.clear();
+            pane.more = false;
+            pane.gen = pane.gen.wrapping_add(1);
+            pane.chart.clone()
+        };
+        apply_time_scale(app, &chart);
+    }
+    for index in 0..count {
+        load_bars(app.clone(), index, false);
+    }
+    if from_menu {
+        hide("#ivMenu");
     }
 }
 
@@ -2227,26 +2645,16 @@ fn bind_keyboard(app: &Rc<RefCell<App>>) {
             return;
         }
         let map = [
-            ("1", "1m"),
-            ("2", "5m"),
-            ("3", "15m"),
-            ("4", "30m"),
-            ("5", "1h"),
-            ("6", "1D"),
-            ("7", "1W"),
+            ("1", "1s"),
+            ("2", "5s"),
+            ("3", "1m"),
+            ("4", "5m"),
+            ("5", "15m"),
+            ("6", "1h"),
+            ("7", "1D"),
         ];
         if let Some((_, iv)) = map.iter().find(|(key, _)| *key == event.key()) {
-            app.borrow_mut().iv = (*iv).into();
-            for item in qsa("#tf button") {
-                toggle_el_class(&item, "on", dataset(&item, "iv").as_deref() == Some(*iv));
-            }
-            let count = app.borrow().panes.len();
-            for index in 0..count {
-                if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
-                    pane.bars.clear();
-                }
-                load_bars(app.clone(), index, false);
-            }
+            set_iv(&app, iv, false);
         }
         if event.key().eq_ignore_ascii_case("f") {
             if let Some(button) = by_id("fsBtn") {
@@ -2305,4 +2713,40 @@ fn load_watch(app: Rc<RefCell<App>>) {
         app.borrow_mut().watch = rows;
         paint_watch(&app);
     });
+}
+
+fn paint_pane_note(app: &Rc<RefCell<App>>, index: usize) {
+    let state = app.borrow();
+    let Some(pane) = state.panes.get(index) else { return };
+    let plan = interval_plan(&state);
+    let Ok(Some(element)) = pane.el.query_selector(".pane-note") else { return };
+    if plan.kind != "ticks" {
+        let _ = element.set_class_name("pane-note hidden");
+        element.set_text_content(Some(""));
+        return;
+    }
+    let label = plan.spec.label.clone();
+    if !pane.bars.is_empty() {
+        let count = state.ticks.get(&pane.symbol.id).map(|ticks| ticks.len()).unwrap_or(0);
+        let _ = element.set_class_name("pane-note live");
+        element.set_text_content(Some(&format!(
+            "{label} candles from {count} live price samples · feed has no {label} history"
+        )));
+        return;
+    }
+    let (_market, _) = market_state();
+    let open = market_state().0 == "open";
+    let _ = element.set_class_name("pane-note");
+    let body = if open {
+        "They build from live price samples as ticks arrive — the feed refreshes about every 3 s.".to_string()
+    } else {
+        format!(
+            "Markets are closed, so nothing is arriving. {label} candles will build from live ticks at the next open; the feed's finest history is 1 minute."
+        )
+    };
+    element.set_inner_html(&format!(
+        "<b>{} candles have no history in the feed</b><br>{}",
+        esc(&label),
+        body
+    ));
 }

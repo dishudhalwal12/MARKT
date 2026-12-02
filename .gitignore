@@ -13,7 +13,7 @@ node_modules/
 /frontend/target/
 
 # Local-only reference checkouts. These are kept on disk for reverse
-# engineering and comparison, but they are not part of the ACB Market site.
+# engineering and comparison, but they are not part of the MARKT site.
 /rea/
 /REA/
 /rea-*/
