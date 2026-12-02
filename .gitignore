@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+
+# Runtime state and logs
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Rust build output
+/server/rust/target/
+
+# Local-only reference checkouts. These are kept on disk for reverse
+# engineering and comparison, but they are not part of the ACB Market site.
+/rea/
+/REA/
+/rea-*/
+/market-easy/
+/marketseasy/
+/marketsEasy/
+/captures/
+/reference/
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

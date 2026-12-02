@@ -1,0 +1,20 @@
+{
+  "name": "acb-market",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local-first ACB Market charts, market dashboard, option chain, OI tracker, news, and paper trading.",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dishudhalwal12/MARKT.git"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server/node/index.mjs",
+    "start:rust": "cargo run --release --manifest-path server/rust/Cargo.toml",
+    "test": "node server/node/paper/test.mjs",
+    "check": "node --check server/node/index.mjs && node --check server/node/paper/engine.mjs && node --check server/node/paper/store.mjs && node --check server/node/paper/clock.mjs && node --check server/node/paper/charges.mjs && node --check server/node/paper/test.mjs"
+  }
+}
