@@ -13,11 +13,16 @@ headers do not block the page.
 
 ## Quick start
 
-Requires **Node.js 24 or newer** (the paper engine uses `node:sqlite`).
+The server (static files, upstream proxy, and paper-trading engine) is Rust.
+Install the **Rust toolchain** (stable) and run:
 
 ```bash
 npm start
 ```
+
+The browser app itself remains HTML/CSS/vanilla JS: that is what runs in the
+browser, and it is served unchanged by the Rust server. A Node implementation
+is kept in `server/node/` as a reference/fallback (`npm run start:node`).
 
 Then open:
 
@@ -45,8 +50,9 @@ HOST=0.0.0.0 npm start
 ```
 
 Then open `http://<this-machine-ip>:5173/` from the other device. If it does
-not connect, allow `node` through the macOS firewall
-(**System Settings → Network → Firewall**).
+not connect, allow `acb-market-server` through the macOS firewall
+(**System Settings → Network → Firewall**) or your outbound firewall (LuLu,
+Little Snitch, etc.).
 
 The server is read-only apart from the local paper-trading API. There is no
 login; anyone who can reach it can view the dashboard and use that local paper
@@ -102,18 +108,15 @@ account. Keep it on a trusted network.
 │       └── vendor/
 │           └── lightweight-charts.js
 ├── server/
-│   ├── node/
-│   │   ├── index.mjs           # Static server + API proxy + paper mount
-│   │   └── paper/
-│   │       ├── engine.mjs      # Orders, fills, P&L, tick loop
-│   │       ├── store.mjs       # SQLite schema and persistence
-│   │       ├── clock.mjs       # Market session and expiry helpers
-│   │       ├── charges.mjs     # Indian cash-equity charge model
-│   │       └── test.mjs        # Paper-engine checks
-│   └── rust/
-│       ├── Cargo.toml
-│       ├── Cargo.lock
-│       └── src/main.rs         # Optional proxy-only server
+│   ├── rust/                   # Main server (Rust)
+│   │   ├── Cargo.toml
+│   │   ├── Cargo.lock
+│   │   └── src/
+│   │       ├── main.rs         # Static server + API proxy + paper route
+│   │       └── paper/          # Engine, SQLite store, charges, clock
+│   └── node/                   # Legacy/reference implementation
+│       ├── index.mjs
+│       └── paper/
 ├── data/                       # Ignored: SQLite database and logs
 ├── licenses/
 │   └── Apache-2.0.txt          # Lightweight Charts license
@@ -138,18 +141,20 @@ account. Keep it on a trusted network.
 ## Scripts
 
 ```bash
-npm start          # Node server (static + proxy + paper trading)
-npm test           # Paper-engine checks
-npm run check      # Syntax checks for the Node server and paper engine
-npm run start:rust # Optional Rust static/proxy server
-./start.sh         # Start in the background, open Firefox
+npm start           # Rust server (static + proxy + paper trading)
+npm test            # Rust unit tests
+npm run check       # cargo check
+npm run start:node  # Legacy Node server
+npm test:node       # Legacy Node paper-engine checks
+./start.sh          # Build/start in the background, open Firefox
 ./start.sh status
 ./start.sh stop
 ```
 
-The Rust server (`server/rust/`) is an optional static + proxy implementation.
-It does not include the paper-trading API; use the Node server for the complete
-application. See `server/rust/README.md`.
+The Rust server lives in `server/rust/` and is the complete implementation,
+including `/api/paper/*`. See `server/rust/README.md`. The Node version in
+`server/node/` is retained as a behavior reference and fallback; it reads the
+same SQLite schema.
 
 ## Local-only material
 
@@ -162,6 +167,13 @@ market-easy/  # local reference/capture workspace
 ```
 
 They are intentionally not tracked, packaged, or deployed.
+
+### macOS firewall
+
+This is a local server that makes outbound HTTPS requests to the market feed.
+If the UI loads but quotes/paper fills do not arrive, allow
+`server/rust/target/release/acb-market-server` in your outbound firewall
+(LuLu, Little Snitch, etc.). The proxy and paper engine both use that binary.
 
 ## Data and limitations
 
