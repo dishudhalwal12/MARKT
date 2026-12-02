@@ -64,7 +64,14 @@ account. Keep it on a trusted network.
 
 - Symbol search, watchlist categories, and click-to-load rows for indices,
   Indian/US stocks, F&O, MCX, forex, and crypto.
-- Timeframes `1m`, `5m`, `15m`, `30m`, `1h`, `1D`, `1W`, `1M`.
+- Timeframes `1s`, `5s`, `1m`, `5m`, `15m` on the pill row (keys `1`–`7`:
+  1s, 5s, 1m, 5m, 15m, 1h, 1D).
+- **Custom intervals** — the `Custom` menu takes any length and unit (seconds,
+  minutes, hours, days, weeks, months), so 2m, 7m, 90m, 3h, and 2D charts all work.
+  Feed-native lengths (1/2/3/5/10/15/30/45m, 1–4h, 1D, 1W, 1M, 3M) come straight
+  from upstream; anything else is aggregated from the finest feed interval that
+  divides it, with intraday buckets anchored to the 09:15 IST open. The choice is
+  remembered in `localStorage`.
 - Candles, bars, line, and area chart types.
 - Volume, EMA 20/50, SMA 200, Bollinger Bands, VWAP, RSI, and MACD.
 - Ranges, backward paging with `before=`, go-to-realtime, crosshair OHLC,
@@ -181,6 +188,11 @@ If the UI loads but quotes/paper fills do not arrive, allow
   limited by what the upstream returns; the chart pages backwards with
   `before=` when it can.
 - Index bars carry `v: 0`, so the volume histogram is hidden for indices.
+- The feed accepts only a fixed whitelist of intervals and rejects anything below
+  one minute, so **`1s`/`5s` candles have no history**: they are built from live
+  price samples (~3 s resolution) kept in memory, start empty, only fill while the
+  market is open, and reset on reload. Short sampling gaps are held flat so the
+  time axis keeps its true scale.
 - Drawing tools beyond a horizontal line, alerts, replay, and the upstream AI
   analysis are not cloned; those buttons are disabled on purpose.
 - The paper account is local and simulated. All prices are indicative.

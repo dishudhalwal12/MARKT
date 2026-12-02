@@ -6,8 +6,18 @@ const {createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, Histog
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
-const IV_SECONDS = {'1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '1D': 86400, '1W': 604800, '1M': 2592000};
-const INTRADAY = new Set(['1m', '5m', '15m', '30m', '1h']);
+/* --------------------------------------------------------------- intervals */
+/* The feed serves a fixed whitelist of intervals (probed, see NATIVE_IV). Any other
+   length is assembled here from the finest feed interval that divides it. Seconds
+   have no upstream history at all: 1s/5s candles are built from live price samples
+   and therefore start empty. */
+const UNIT_SECONDS = {s: 1, m: 60, h: 3600, D: 86400, W: 604800, M: 2592000};
+const NATIVE_IV = new Set(['1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m', '1h', '2h', '3h', '4h', '1D', '1W', '1M', '3M']);
+const TF_PRESETS = ['1s', '5s', '1m', '5m', '15m'];
+const BASE_IVS = ['45m', '30m', '15m', '10m', '5m', '3m', '2m', '1m', '4h', '3h', '2h', '1h'];
+const SESSION_ANCHOR = 13500; // 09:15 IST, counted from UTC midnight
+const TICK_KEEP = 6 * 3600; // seconds of price samples kept per symbol
+const TICKS = new Map(); // symbol id -> [{t: unix seconds, p: price}]
 const LAYOUTS = {1: [1, 1], 2: [2, 1], 4: [2, 2], 6: [3, 2], 8: [4, 2]};
 const DEFAULT_SYMBOL = {id: 'upstox:NSE_INDEX|Nifty 50', ticker: 'NIFTY', name: 'Nifty 50', exchange: 'NSE', pricePrecision: 2, delayMin: 0, source: 'upstox'};
 const PANE_POOL = [
@@ -64,9 +74,116 @@ async function json(url) {
   if (!r.ok) throw new Error(r.status + ' ' + url);
   return r.json();
 }
-const fmtTime = (u) => new Date(u * 1000).toLocaleTimeString('en-GB', {timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit'});
+const fmtTime = (u, sec = false) => new Date(u * 1000).toLocaleTimeString('en-GB', {timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', ...(sec ? {second: '2-digit'} : {})});
 const fmtDate = (u) => new Date(u * 1000).toLocaleDateString('en-IN', {timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short'});
 const fmtDateTime = (u) => new Date(u * 1000).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'});
+const rawBar = (b) => ({time: Math.floor(b.t / 1000), open: +b.o, high: +b.h, low: +b.l, close: +b.c, volume: +b.v});
+
+/* ---- interval maths: parse, bucket, aggregate, sample ---- */
+function parseIv(raw) {
+  const m = /^(\d+)\s*([smhDWM])$/.exec(String(raw ?? '').trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!(n > 0) || n > 1000) return null;
+  const unit = m[2];
+  return {label: `${n}${unit}`, n, unit, sec: n * UNIT_SECONDS[unit]};
+}
+function ivToSeconds(iv) { return parseIv(iv)?.sec ?? 0; }
+
+/** Bucket start for a bar time: intraday buckets are anchored to the 09:15 IST open, so
+ *  custom lengths (7m, 90m…) start on the session instead of mid-candle. */
+function bucketStart(t, spec) {
+  const {n, unit, sec} = spec;
+  if (unit === 'M') {
+    const d = new Date(t * 1000);
+    const mi = d.getUTCFullYear() * 12 + d.getUTCMonth();
+    const k = Math.floor(mi / n) * n;
+    return Date.UTC(Math.floor(k / 12), k % 12, 1) / 1000;
+  }
+  if (unit === 'D') return Math.floor(t / 86400) * 86400;
+  if (unit === 'W') return Math.floor((t + 345600) / 604800) * 604800 - 345600; // Monday 00:00 UTC
+  const day = Math.floor(t / 86400) * 86400;
+  return day + SESSION_ANCHOR + Math.floor((t - day - SESSION_ANCHOR) / sec) * sec;
+}
+
+/** Finest feed interval that divides the wanted length exactly. */
+function baseIvFor(spec) {
+  if (spec.unit === 'M') return '1M';
+  if (spec.unit === 'W') return '1W';
+  if (spec.unit === 'D') return '1D';
+  const fit = BASE_IVS.filter((iv) => spec.sec % ivToSeconds(iv) === 0).sort((a, b) => ivToSeconds(b) - ivToSeconds(a));
+  return fit[0] ?? '1m';
+}
+
+function intervalPlan() {
+  const spec = state.ivSpec ?? parseIv(state.iv) ?? parseIv('15m');
+  const exact = spec.sec % 60 === 0;
+  if (spec.unit === 's' && spec.sec < 60) return {kind: 'ticks', spec, srcIv: '1m', exact};
+  if (NATIVE_IV.has(spec.label)) return {kind: 'native', spec, srcIv: spec.label, exact};
+  return {kind: 'agg', spec, srcIv: baseIvFor(spec), exact};
+}
+
+function aggregateBars(base, spec) {
+  const out = [];
+  for (const b of base) {
+    const k = bucketStart(b.time, spec);
+    const last = out[out.length - 1];
+    if (last && k === last.time) {
+      if (b.high > last.high) last.high = b.high;
+      if (b.low < last.low) last.low = b.low;
+      last.close = b.close;
+      last.volume += b.volume || 0;
+    } else if (!last || k > last.time) {
+      out.push({time: k, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume || 0});
+    }
+  }
+  return out;
+}
+
+function recordTick(id, t, p) {
+  if (!id || !Number.isFinite(p) || !Number.isFinite(t) || p <= 0) return false;
+  let a = TICKS.get(id);
+  if (!a) TICKS.set(id, (a = []));
+  const last = a[a.length - 1];
+  if (last && t < last.t) return false;
+  if (last && last.p === p && t - last.t < 1) return false;
+  a.push({t: Math.floor(t), p});
+  const cut = t - TICK_KEEP;
+  let drop = 0;
+  while (drop < a.length && a[drop].t < cut) drop++;
+  if (drop) a.splice(0, drop);
+  if (a.length > 5000) a.splice(0, a.length - 5000);
+  return true;
+}
+
+/** Seconds/minutes/hours candles out of recorded price samples. Holes shorter than ten
+ *  buckets are held flat at the last price so the time axis keeps its true scale. */
+function barsFromTicks(id, spec) {
+  const ticks = TICKS.get(id);
+  if (!ticks?.length) return [];
+  const out = [];
+  for (const {t, p} of ticks) {
+    const k = bucketStart(t, spec);
+    const last = out[out.length - 1];
+    if (last && k === last.time) {
+      if (p > last.high) last.high = p;
+      if (p < last.low) last.low = p;
+      last.close = p;
+      continue;
+    }
+    if (last && k > last.time) {
+      const gap = (k - last.time) / spec.sec;
+      if (gap > 1 && gap <= 10) {
+        for (let g = 1; g < gap; g++) {
+          const tt = last.time + g * spec.sec;
+          out.push({time: tt, open: last.close, high: last.close, low: last.close, close: last.close, volume: 0});
+        }
+      }
+    }
+    out.push({time: k, open: p, high: p, low: p, close: p, volume: 0});
+  }
+  return out;
+}
 
 /* ------------------------------------------------------------------ ticker */
 const TICKER = [
@@ -165,24 +282,35 @@ function chartOptions() {
 }
 
 /* ------------------------------------------------------------------ panes */
+function applyTimeScale(P) {
+  const spec = state.ivSpec ?? parseIv(state.iv) ?? parseIv('15m');
+  const intraday = spec.unit === 's' || spec.unit === 'm' || spec.unit === 'h';
+  const withSeconds = spec.sec < 60;
+  P.chart.timeScale().applyOptions({
+    timeVisible: intraday,
+    secondsVisible: withSeconds,
+    tickMarkFormatter: (time, type) => {
+      if (intraday) return type >= 3 ? fmtTime(time, withSeconds) : fmtDate(time);
+      return type === 0 ? new Date(time * 1000).toLocaleDateString('en-IN', {timeZone: 'Asia/Kolkata', year: 'numeric'}) : fmtDate(time);
+    },
+  });
+}
+
 function createPane(meta) {
   const grid = $('#chartsGrid');
   const el = document.createElement('div');
   el.className = 'pane';
-  el.innerHTML = `<div class="pane-head"><span class="ps"></span><span class="pn"></span><span class="pp"></span><span class="pc"></span></div><div class="pane-ohlc"></div>`;
+  el.innerHTML = `<div class="pane-head"><span class="ps"></span><span class="pn"></span><span class="pp"></span><span class="pc"></span></div><div class="pane-ohlc"></div><div class="pane-note hidden"></div>`;
   grid.appendChild(el);
 
   const chart = createChart(el, chartOptions());
   const P = {
     el, chart, main: null, overlays: new Map(), paneSig: null,
-    bars: [], more: false, loading: false, symbol: meta, quote: null, scrollKey: '', lines: [],
+    bars: [], base: [], more: false, loading: false, symbol: meta, quote: null, scrollKey: '', lines: [],
   };
   state.panes.push(P);
 
-  chart.timeScale().applyOptions({tickMarkFormatter: (time, type) => {
-    if (INTRADAY.has(state.iv)) return type >= 3 ? fmtTime(time) : fmtDate(time);
-    return type === 0 ? new Date(time * 1000).toLocaleDateString('en-IN', {timeZone: 'Asia/Kolkata', year: 'numeric'}) : fmtDate(time);
-  }});
+  applyTimeScale(P);
   chart.subscribeCrosshairMove((p) => onCrosshair(P, p));
   chart.subscribeClick((p) => onChartClick(P, p));
   chart.timeScale().subscribeVisibleLogicalRangeChange((r) => onVisibleRange(P, r));
@@ -295,39 +423,68 @@ function paintPaneOhlc(P, b) {
 
 /* ------------------------------------------------------------------ data */
 async function loadBars(P, {more = false} = {}) {
-  if (P.loading) return;
+  const gen = P.gen ?? 0;
+  if (more && P.loading) return;
   P.loading = true;
-  const q = new URLSearchParams({id: P.symbol.id, iv: state.iv});
-  if (more && P.bars.length) q.set('before', String(P.bars[0].time * 1000));
+  const plan = intervalPlan();
   try {
+    if (plan.kind === 'ticks') {
+      P.base = [];
+      P.bars = barsFromTicks(P.symbol.id, plan.spec);
+      P.more = false;
+      paintData(P);
+      applyRange(P, state.range, false);
+      paintPaneHead(P);
+      paintPaneNote(P);
+      return;
+    }
+    const q = new URLSearchParams({id: P.symbol.id, iv: plan.srcIv});
+    if (more && P.base.length) q.set('before', String(P.base[0].time * 1000));
     const d = await json('/api/charts/bars?' + q);
-    const bars = (d.bars ?? []).map((b) => ({time: Math.floor(b.t / 1000), open: +b.o, high: +b.h, low: +b.l, close: +b.c, volume: +b.v})).sort((a, b) => a.time - b.time);
-    if (!bars.length) return;
+    if (gen !== (P.gen ?? 0)) return; // the timeframe changed while this was in flight
+    if (d.error) throw new Error(`feed: ${d.error}${d.message ? ' — ' + d.message : ''}`);
+    const raw = (d.bars ?? []).map(rawBar).sort((a, b) => a.time - b.time);
+    const derive = (src) => (plan.kind === 'agg' ? aggregateBars(src, plan.spec) : src);
+    if (!raw.length) { P.base = []; P.bars = []; paintData(P); paintPaneHead(P); paintPaneNote(P); return; }
     if (more) {
-      const have = new Set(P.bars.map((b) => b.time));
-      const older = bars.filter((b) => !have.has(b.time));
+      const have = new Set(P.base.map((b) => b.time));
+      const older = raw.filter((b) => !have.has(b.time));
       if (!older.length) { P.more = false; return; }
-      P.bars = [...older, ...P.bars];
+      const prevLen = P.bars.length;
+      P.base = [...older, ...P.base];
+      P.bars = derive(P.base);
       P.more = !!d.more;
       paintData(P);
+      const added = P.bars.length - prevLen;
       const r = P.chart.timeScale().getVisibleLogicalRange();
-      if (r) P.chart.timeScale().setVisibleLogicalRange({from: r.from + older.length, to: r.to + older.length});
+      if (r && added > 0) P.chart.timeScale().setVisibleLogicalRange({from: r.from + added, to: r.to + added});
     } else {
-      P.bars = bars;
+      P.base = raw;
+      P.bars = derive(raw);
       P.more = !!d.more;
       paintData(P);
       applyRange(P, state.range, false);
     }
     paintPaneHead(P);
+    paintPaneNote(P);
   } catch (e) {
+    if (gen !== (P.gen ?? 0)) return;
     P.el.querySelector('.pane-ohlc').innerHTML = `<span style="color:var(--red)">${esc(e.message)}</span>`;
+    paintPaneNote(P);
   } finally {
-    P.loading = false;
+    if (gen === (P.gen ?? 0)) P.loading = false;
   }
 }
 
 function paintData(P) {
   if (!P.main) return;
+  if (!P.bars.length) {
+    P.el.querySelector('.pane-ohlc').textContent = '';
+    P.main.setData([]);
+    for (const s of P.overlays.values()) { try { s.setData([]); } catch {} }
+    $('#indLegend').textContent = '';
+    return;
+  }
   const data = P.bars.map((b) => state.type === 'candles' || state.type === 'bars'
     ? {time: b.time, open: b.open, high: b.high, low: b.low, close: b.close}
     : {time: b.time, value: b.close});
@@ -426,7 +583,8 @@ function buildSpec(P, paneRsi, paneMacd) {
 }
 
 function paintIndicators(P) {
-  if (!P.main || !P.bars.length) return;
+  const labels = {volume: 'VOL', ema20: 'EMA 20', ema50: 'EMA 50', sma200: 'SMA 200', bb: 'BB 20', vwap: 'VWAP', rsi: 'RSI 14', macd: 'MACD'};
+  if (!P.main || !P.bars.length) { $('#indLegend').textContent = ''; return; }
   const hasRsi = state.indicators.has('rsi'), hasMacd = state.indicators.has('macd');
   const paneRsi = 1;
   const paneMacd = hasRsi ? 2 : 1;
@@ -458,8 +616,8 @@ function paintIndicators(P) {
   }
   for (const p of newPanes) requestAnimationFrame(() => P.chart.panes()[p]?.setHeight(58));
 
-  const labels = {volume: 'VOL', ema20: 'EMA 20', ema50: 'EMA 50', sma200: 'SMA 200', bb: 'BB 20', vwap: 'VWAP', rsi: 'RSI 14', macd: 'MACD'};
-  $('#indLegend').textContent = [...state.indicators].map((k) => labels[k] ?? k).join(' · ');
+  const hasVol = P.bars.some((b) => b.volume > 0);
+  $('#indLegend').textContent = [...state.indicators].filter((k) => k !== 'volume' || hasVol).map((k) => labels[k] ?? k).join(' · ');
 }
 
 /* ------------------------------------------------------------------ ranges */
@@ -564,20 +722,60 @@ async function refreshQuotes() {
 
 async function pollLatest(P) {
   if (document.hidden) return;
+  const plan = intervalPlan();
+  const gen = P.gen ?? 0;
   try {
-    const d = await json(`/api/charts/latest?id=${encodeURIComponent(P.symbol.id)}&iv=${state.iv}`);
-    let changed = false;
-    for (const b of d.bars ?? []) {
-      const bar = {time: Math.floor(b.t / 1000), open: +b.o, high: +b.h, low: +b.l, close: +b.c, volume: +b.v};
-      const i = P.bars.findIndex((x) => x.time === bar.time);
-      if (i === -1) { P.bars.push(bar); changed = true; }
-      else if (P.bars[i].close !== bar.close || P.bars[i].high !== bar.high || P.bars[i].low !== bar.low) { P.bars[i] = bar; changed = true; }
+    const d = await json(`/api/charts/latest?id=${encodeURIComponent(P.symbol.id)}&iv=${plan.srcIv}`);
+    if (gen !== (P.gen ?? 0)) return;
+    const raw = (d.bars ?? []).map(rawBar);
+    if (plan.kind === 'ticks') {
+      const last = raw[raw.length - 1];
+      // only fresh prices become samples, otherwise a closed session would paint a flat line
+      if (last && Date.now() / 1000 - last.time < 300 && recordTick(P.symbol.id, Date.now() / 1000, last.close)) {
+        P.bars = barsFromTicks(P.symbol.id, plan.spec);
+        paintData(P);
+        paintPaneHead(P);
+        paintPaneNote(P);
+      }
+      return;
     }
-    if (changed) { P.bars.sort((a, b) => a.time - b.time); paintData(P); paintPaneHead(P); }
+    let changed = false;
+    for (const bar of raw) {
+      const i = P.base.findIndex((x) => x.time === bar.time);
+      if (i === -1) { P.base.push(bar); changed = true; }
+      else if (P.base[i].close !== bar.close || P.base[i].high !== bar.high || P.base[i].low !== bar.low) { P.base[i] = bar; changed = true; }
+    }
+    if (!changed) return;
+    P.base.sort((a, b) => a.time - b.time);
+    P.bars = plan.kind === 'agg' ? aggregateBars(P.base, plan.spec) : P.base;
+    paintData(P);
+    paintPaneHead(P);
+    paintPaneNote(P);
   } catch {}
 }
 
 function paintAllPaneHeads() { for (const P of state.panes) paintPaneHead(P); }
+
+/** Sub-minute candles exist only locally, so say so plainly instead of showing a blank pane. */
+function paintPaneNote(P) {
+  const note = P.el.querySelector('.pane-note');
+  if (!note) return;
+  const plan = intervalPlan();
+  if (plan.kind !== 'ticks') { note.className = 'pane-note hidden'; note.textContent = ''; return; }
+  const [ms] = marketState();
+  const label = plan.spec.label;
+  if (P.bars.length) {
+    const n = TICKS.get(P.symbol.id)?.length ?? 0;
+    note.className = 'pane-note live';
+    note.textContent = `${label} candles from ${n} live price samples · feed has no ${label} history`;
+    return;
+  }
+  note.className = 'pane-note';
+  note.innerHTML = `<b>${esc(label)} candles have no history in the feed</b><br>` +
+    (ms === 'open'
+      ? `They build from live price samples as ticks arrive — the feed refreshes about every 3 s.`
+      : `Markets are closed, so nothing is arriving. ${esc(label)} candles will build from live ticks at the next open; the feed's finest history is 1 minute.`);
+}
 
 /* ------------------------------------------------------------------ watchlist */
 function loadMine() {
@@ -686,6 +884,8 @@ function setPaneSymbol(i, meta) {
   if (!P) return;
   P.symbol = {...meta};
   P.bars = [];
+  P.base = [];
+  P.gen = (P.gen ?? 0) + 1;
   P.quote = null;
   P.lines = [];
   P.scrollKey = '';
@@ -776,6 +976,7 @@ function initMenus() {
       $('#indMenu').classList.add('hidden');
     }
     if (!e.target.closest('#layoutMenu, #layoutBtn')) $('#layoutMenu').classList.add('hidden');
+    if (!e.target.closest('#ivMenu, #ivBtn')) $('#ivMenu').classList.add('hidden');
   };
   document.addEventListener('pointerdown', close, true);
   $('#typeBtn').addEventListener('click', () => { $('#indMenu').classList.add('hidden'); floatMenu($('#typeMenu'), $('#typeBtn'), 150); $('#typeMenu').classList.toggle('hidden'); });
@@ -789,26 +990,59 @@ function setType(type) {
 }
 
 /* ------------------------------------------------------------------ wiring */
+function paintIvButtons() {
+  const preset = TF_PRESETS.includes(state.iv);
+  $$('#tf button').forEach((x) => x.classList.toggle('on', x.dataset.iv === state.iv));
+  const btn = $('#ivBtn');
+  if (!btn) return;
+  btn.classList.toggle('on', !preset);
+  $('#ivLabel').textContent = preset ? 'Custom' : state.iv;
+  $$('#ivQuick button').forEach((x) => x.classList.toggle('on', x.dataset.iv === state.iv));
+  if (!preset && state.ivSpec) { $('#ivN').value = state.ivSpec.n; $('#ivUnit').value = state.ivSpec.unit; }
+}
+function closeIvMenu() { $('#ivMenu')?.classList.add('hidden'); }
+function applyIvForm() {
+  const n = Math.floor(Number($('#ivN').value));
+  if (!(n > 0)) { $('#ivN').focus(); return; }
+  setIv(`${n}${$('#ivUnit').value}`, true);
+}
+function setIv(iv, fromMenu = false) {
+  const spec = parseIv(iv);
+  if (!spec) return;
+  state.iv = spec.label;
+  state.ivSpec = spec;
+  try { localStorage.setItem('markt.iv', spec.label); } catch {}
+  paintIvButtons();
+  for (const P of state.panes) { P.base = []; P.bars = []; P.more = false; P.gen = (P.gen ?? 0) + 1; }
+  for (const P of state.panes) applyTimeScale(P);
+  for (const P of state.panes) loadBars(P);
+  if (fromMenu) closeIvMenu();
+}
+
 function init() {
   loadMine();
   try { state.indColors = JSON.parse(localStorage.getItem('markt.indColors') ?? '{}'); } catch { state.indColors = {}; }
+  try { const saved = parseIv(localStorage.getItem('markt.iv')); if (saved) { state.iv = saved.label; state.ivSpec = saved; } } catch {}
+  state.ivSpec ??= parseIv(state.iv) ?? parseIv('15m');
   initMenus();
   $('#chartsGrid').className = 'charts-grid layout-1';
   createPane({...DEFAULT_SYMBOL});
   loadBars(state.panes[0]);
   setActive(0);
 
-  // timeframes
-  $$('#tf button').forEach((b) => b.addEventListener('click', () => {
-    state.iv = b.dataset.iv;
-    $$('#tf button').forEach((x) => x.classList.toggle('on', x === b));
-    for (const P of state.panes) { P.bars = []; P.more = false; }
-    for (const P of state.panes) loadBars(P);
-    for (const P of state.panes) P.chart.timeScale().applyOptions({tickMarkFormatter: (time, type) => {
-      if (INTRADAY.has(state.iv)) return type >= 3 ? fmtTime(time) : fmtDate(time);
-      return type === 0 ? new Date(time * 1000).toLocaleDateString('en-IN', {timeZone: 'Asia/Kolkata', year: 'numeric'}) : fmtDate(time);
-    }});
-  }));
+  // timeframes — presets, the custom form and quick picks all funnel into setIv()
+  $$('#tf button').forEach((b) => b.addEventListener('click', () => setIv(b.dataset.iv)));
+  $$('#ivQuick button').forEach((b) => b.addEventListener('click', () => setIv(b.dataset.iv, true)));
+  $('#ivApply').addEventListener('click', applyIvForm);
+  $('#ivN').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyIvForm(); } });
+  $('#ivBtn').addEventListener('click', () => {
+    $('#typeMenu').classList.add('hidden');
+    $('#indMenu').classList.add('hidden');
+    floatMenu($('#ivMenu'), $('#ivBtn'), 236);
+    $('#ivMenu').classList.toggle('hidden');
+    if (!$('#ivMenu').classList.contains('hidden')) { $('#ivN').focus(); $('#ivN').select(); }
+  });
+  paintIvButtons();
 
   // ranges
   $$('#ranges button').forEach((b) => b.addEventListener('click', () => {
@@ -902,12 +1136,8 @@ function init() {
   // keyboard
   document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
-    const map = {'1': '1m', '2': '5m', '3': '15m', '4': '30m', '5': '1h', '6': '1D', '7': '1W'};
-    if (map[e.key]) {
-      state.iv = map[e.key];
-      $$('#tf button').forEach((x) => x.classList.toggle('on', x.dataset.iv === state.iv));
-      for (const P of state.panes) { P.bars = []; loadBars(P); }
-    }
+    const map = {'1': '1s', '2': '5s', '3': '1m', '4': '5m', '5': '15m', '6': '1h', '7': '1D'};
+    if (map[e.key]) setIv(map[e.key]);
     if (e.key.toLowerCase() === 'f') $('#fsBtn').click();
   });
 
@@ -919,12 +1149,20 @@ function init() {
   loadWatch();
   refreshQuotes();
 
-  // live bars: active pane every 1.5 s, the rest every 4.5 s
+  // live bars: active pane every 1.5 s, the rest every 4.5 s; second-based charts sample every 1 s
   let tick = 0;
   setInterval(() => {
     tick++;
-    state.panes.forEach((P, i) => { if (i === state.active || tick % 3 === 0) pollLatest(P); });
+    const ticksMode = intervalPlan().kind === 'ticks';
+    state.panes.forEach((P, i) => {
+      if (ticksMode && i === state.active) return;
+      if (i === state.active || tick % 3 === 0) pollLatest(P);
+    });
   }, 1500);
+  setInterval(() => {
+    const P = state.panes[state.active];
+    if (P && !document.hidden && intervalPlan().kind === 'ticks') pollLatest(P);
+  }, 1000);
 
   setInterval(() => {
     const [ms, label] = marketState();
