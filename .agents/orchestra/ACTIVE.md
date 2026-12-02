@@ -1,1 +1,2 @@
 - agent/pi/rust-full-server | pi | port static server, API proxy, and paper trading to Rust | active
+- agent/pi/timeframes | pi | custom + second-level chart intervals (1s/5s, any length) | active
