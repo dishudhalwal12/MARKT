@@ -2370,7 +2370,7 @@ fn init_menus(app: &Rc<RefCell<App>>) {
         on_click(&button, move |_event| {
             hide("#indMenu");
             float_menu("#typeMenu", "#typeBtn", 150.0);
-            toggle_class("#typeMenu", "hidden", is_hidden("#typeMenu"));
+            toggle_class("#typeMenu", "hidden", !is_hidden("#typeMenu"));
         });
     }
     if let Some(button) = by_id("indBtn") {
@@ -2378,14 +2378,14 @@ fn init_menus(app: &Rc<RefCell<App>>) {
         on_click(&button, move |_event| {
             hide("#typeMenu");
             float_menu("#indMenu", "#indBtn", 200.0);
-            toggle_class("#indMenu", "hidden", is_hidden("#indMenu"));
+            toggle_class("#indMenu", "hidden", !is_hidden("#indMenu"));
         });
     }
     if let Some(button) = by_id("layoutBtn") {
         let _ = app;
         on_click(&button, move |_event| {
             float_menu("#layoutMenu", "#layoutBtn", 170.0);
-            toggle_class("#layoutMenu", "hidden", is_hidden("#layoutMenu"));
+            toggle_class("#layoutMenu", "hidden", !is_hidden("#layoutMenu"));
         });
     }
 }
@@ -2433,7 +2433,7 @@ fn bind_timeframes(app: &Rc<RefCell<App>>) {
             hide("#typeMenu");
             hide("#indMenu");
             float_menu("#ivMenu", "#ivBtn", 236.0);
-            toggle_class("#ivMenu", "hidden", is_hidden("#ivMenu"));
+            toggle_class("#ivMenu", "hidden", !is_hidden("#ivMenu"));
             if !is_hidden("#ivMenu") {
                 focus_input("#ivN");
             }
