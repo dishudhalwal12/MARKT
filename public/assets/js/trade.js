@@ -96,7 +96,6 @@ function renderAll() {
   renderAcct();
   renderTables();
   renderTicket();
-  renderMissions();
   window.__acb?.paperMarks?.(state.paper?.trades ?? [], state.paper?.account?.positions ?? []);
 }
 
