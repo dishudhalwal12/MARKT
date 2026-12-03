@@ -30,3 +30,13 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+
+# Agent workflow, CI, and editor metadata. These stay on local disks for the
+# people/agents using this checkout, but are not part of the MARKT site.
+/.agents/
+/.github/
+/AGENTS.md
+/CLAUDE.md
+/ORCHESTRA.md
+/.editorconfig
+/.nvmrc

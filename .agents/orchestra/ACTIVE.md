@@ -1,3 +1,0 @@
-- agent/pi/rust-full-server | pi | port static server, API proxy, and paper trading to Rust | active
-- agent/pi/rust-wasm-frontend | pi | port charts, paper dock, and dashboard to Rust/WASM | active
-- agent/pi/timeframes | pi | custom + second-level chart intervals (1s/5s, any length) | active
