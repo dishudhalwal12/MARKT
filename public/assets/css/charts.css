@@ -40,14 +40,14 @@ body.charts-body{
 }
 .ticker-viewport::before{left:0;background:linear-gradient(270deg,transparent,#000)}
 .ticker-viewport::after{right:0;background:linear-gradient(90deg,transparent,#000)}
-.ticker-track{display:flex;width:max-content;will-change:transform;animation:marquee 70s linear infinite}
+.ticker-track{--ticker-shift:-50%;display:flex;width:max-content;will-change:transform;animation:marquee 70s linear infinite}
 .ticker-viewport:hover .ticker-track{animation-play-state:paused}
 .ticker-group{display:flex;align-items:center}
 .titem{display:flex;align-items:baseline;gap:8px;padding:0 22px;border-right:1px solid rgba(245,245,247,.08);white-space:nowrap}
 .titem .tn{font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim2)}
 .titem .tp{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
 .titem .tc{font-size:10.5px;font-variant-numeric:tabular-nums}
-@keyframes marquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@keyframes marquee{from{transform:translate3d(0,0,0)}to{transform:translate3d(var(--ticker-shift),0,0)}}
 
 /* ---------------------------------------------------------------- head */
 .charts-main{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 12px 10px;max-width:1780px;margin:0 auto;width:100%}
@@ -158,7 +158,8 @@ body.charts-body{
 .wrow .nm{font-size:9.5px;color:var(--dim2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 .wrow .px{text-align:right;font-size:11.5px;font-variant-numeric:tabular-nums}
 .wrow .pc{text-align:right;font-size:9.5px;font-variant-numeric:tabular-nums}
-.wrow .st{color:rgba(245,245,247,.25);font-size:11px;padding-left:2px}
+.wrow .st{display:grid;place-items:center;width:44px;height:44px;margin:-8px -8px -8px 0;color:rgba(245,245,247,.25);font-size:15px;line-height:1;cursor:pointer;touch-action:manipulation;background:none;border:0}
+.wrow .st:active{background:rgba(245,245,247,.08);border-radius:10px}
 .wrow .st.on{color:var(--txt)}
 .sym-empty{padding:10px;color:var(--dim2);font-size:11px}
 
@@ -202,10 +203,12 @@ body.charts-body{
 .layout-1::after{display:none}
 .chart-card:fullscreen .charts-grid{gap:9px;padding:8px}
 .chart-card:fullscreen .charts-grid::after{inset:8px}
-.pane{position:relative;min-width:0;min-height:0;background:#000;overflow:hidden}
+.pane{position:relative;min-width:0;min-height:0;overflow:hidden;background-color:#000;background-image:radial-gradient(rgba(245,245,247,.14) 1px,transparent 1px);background-size:24px 24px;background-position:0 0}
+.pane .tv-lightweight-charts,.pane canvas{background:transparent!important}
 .pane::after{content:"";position:absolute;inset:0;z-index:6;pointer-events:none;border:1px solid transparent;border-radius:2px;transition:border-color .15s ease,box-shadow .15s ease}
 .pane.active{z-index:3}
-.pane.active::after{border-color:rgba(245,245,247,.55);box-shadow:inset 0 0 0 1px rgba(245,245,247,.07),0 0 10px rgba(190,220,255,.2)}
+.layout-2 .pane.active::after,.layout-4 .pane.active::after,.layout-6 .pane.active::after,.layout-8 .pane.active::after{border-color:rgba(245,245,247,.55);box-shadow:inset 0 0 0 1px rgba(245,245,247,.07),0 0 10px rgba(190,220,255,.2)}
+#chartsGrid.layout-1 .pane.active::after{display:none}
 .pane-head{position:absolute;left:7px;top:4px;z-index:5;display:flex;align-items:baseline;gap:6px;font-size:9.5px;max-width:calc(100% - 14px);pointer-events:none;white-space:nowrap}
 .pane-head .ps{font-weight:700;font-size:10px;color:var(--txt);pointer-events:auto;cursor:pointer;letter-spacing:.02em}
 .pane-head .ps:hover{text-decoration:underline}

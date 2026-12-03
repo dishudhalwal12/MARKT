@@ -79,15 +79,15 @@ pub fn base_chart_options() -> JsValue {
     to_js(&json!({
         "autoSize": false,
         "layout": {
-            "background": {"type": "solid", "color": "#000000"},
+            "background": {"type": "solid", "color": "transparent"},
             "textColor": "rgba(245,245,247,.55)",
             "fontSize": 9.5,
             "fontFamily": "ui-monospace, SFMono-Regular, Menlo, monospace",
             "attributionLogo": false
         },
         "grid": {
-            "vertLines": {"color": "rgba(245,245,247,.05)"},
-            "horzLines": {"color": "rgba(245,245,247,.05)"}
+            "vertLines": {"color": "rgba(245,245,247,.05)", "visible": false},
+            "horzLines": {"color": "rgba(245,245,247,.05)", "visible": false}
         },
         "rightPriceScale": {
             "borderColor": "rgba(245,245,247,.14)",

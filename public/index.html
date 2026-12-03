@@ -141,8 +141,6 @@
     </div>
 
     <div class="m-tf-strip" id="mTf" aria-label="Chart timeframe">
-      <button data-iv="1s">1s</button>
-      <button data-iv="5s">5s</button>
       <button data-iv="1m">1m</button>
       <button data-iv="5m">5m</button>
       <button data-iv="15m" class="on">15m</button>
@@ -220,10 +218,18 @@
 
       <aside class="watch" id="watchSheet">
         <div class="sheet-grab" aria-hidden="true"></div>
+        <button class="watch-search-toggle" id="watchSearchBtn" type="button" aria-label="Search watchlist" aria-expanded="false" title="Search">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        </button>
         <button class="sheet-close watch-close" data-close-sheet aria-label="Close watchlist">✕</button>
         <div class="watch-head">
           <button class="on" data-tab="markets">Markets</button>
           <button data-tab="mine">My list</button>
+        </div>
+        <div class="watch-search-panel hidden" id="watchSearchPanel">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="watchSearch" type="search" placeholder="Search stocks, indices, crypto…" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" aria-label="Search symbols">
+          <button id="watchSearchCancel" type="button">Cancel</button>
         </div>
         <div class="watch-tabs" id="watchTabs">
           <button data-cat="popular" class="on">Popular</button>

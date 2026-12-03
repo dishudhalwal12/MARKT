@@ -8,15 +8,21 @@ use web_sys::{Element, HtmlElement};
 
 use crate::{chart_api as api, state::*, util, util::*};
 
-pub fn init(app: &Rc<RefCell<App>>) {
-    wire(app);
-    if util::window()
+fn query_flag(key: &str) -> bool {
+    util::window()
         .location()
         .search()
         .unwrap_or_default()
-        .contains("trade")
-    {
-        open_dock(app, "positions");
+        .trim_start_matches('?')
+        .split('&')
+        .any(|part| part == format!("{key}=1") || part == key)
+}
+
+pub fn init(app: &Rc<RefCell<App>>) {
+    wire(app);
+    if query_flag("trade") {
+        let app = app.clone();
+        set_timeout(80, move || open_dock(&app, "positions"));
     }
 }
 

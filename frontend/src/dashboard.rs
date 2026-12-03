@@ -63,6 +63,7 @@ pub fn init() {
     paint_status();
     paint_sse(&state);
     connect_live(&state);
+    load_markets(state.clone());
     route();
     paint_status();
     wire(&state);
@@ -77,24 +78,9 @@ pub fn init() {
     set_interval(15_000, {
         let state = state.clone();
         move || {
-            if !state.borrow().markets.is_empty() {
-                return;
+            if state.borrow().markets.is_empty() {
+                load_markets(state.clone());
             }
-            let state = state.clone();
-            spawn_local(async move {
-                if let Ok(value) = fetch_json("/api/markets").await {
-                    if let Some(rows) = value.get("markets").and_then(Value::as_array) {
-                        let mut state = state.borrow_mut();
-                        for row in rows {
-                            if let Ok(quote) = serde_json::from_value::<Quote>(row.clone()) {
-                                state.markets.insert(quote.id.clone(), quote);
-                            }
-                        }
-                    }
-                    paint_ticker(&state);
-                    paint_indices(&state);
-                }
-            });
         }
     });
     let chain_refresh = if market_status().0 == "open" { 3_000 } else { 30_000 };
@@ -271,6 +257,28 @@ fn paint_indices(state: &Rc<RefCell<Dash>>) {
         "#idx-sub",
         &format!("updated {} IST · {} instruments · SSE", clock_seconds(), items.len()),
     );
+}
+
+fn load_markets(state: Rc<RefCell<Dash>>) {
+    spawn_local(async move {
+        let Ok(value) = fetch_json("/api/markets").await else { return };
+        {
+            let mut state_mut = state.borrow_mut();
+            if let Some(rows) = value.get("markets").and_then(Value::as_array) {
+                for row in rows {
+                    if let Ok(quote) = serde_json::from_value::<Quote>(row.clone()) {
+                        state_mut.markets.insert(quote.id.clone(), quote);
+                    }
+                }
+            }
+            if !state_mut.markets.is_empty() {
+                state_mut.sse = "live".into();
+            }
+        }
+        paint_sse(&state);
+        paint_ticker(&state);
+        paint_indices(&state);
+    });
 }
 
 fn connect_live(state: &Rc<RefCell<Dash>>) {

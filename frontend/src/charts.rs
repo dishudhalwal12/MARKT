@@ -259,15 +259,12 @@ pub fn init() {
     bind_star_screenshot_fullscreen(&app);
     bind_keyboard(&app);
     bind_watch_list(&app);
+    bind_watch_search(&app);
+    relocate_mobile_sheets();
     crate::trade::init(&app);
     bind_mobile_shell(&app);
     sync_mobile_tools(&app);
-    if window()
-        .location()
-        .search()
-        .unwrap_or_default()
-        .contains("watch=1")
-    {
+    if query_flag("watch") {
         let app_open = app.clone();
         set_timeout(80, move || open_watch_sheet(&app_open));
     }
@@ -369,6 +366,28 @@ fn mine_meta(symbol: &Symbol) -> Symbol {
     out
 }
 
+fn query_flag(key: &str) -> bool {
+    window()
+        .location()
+        .search()
+        .unwrap_or_default()
+        .trim_start_matches('?')
+        .split('&')
+        .any(|part| part == format!("{key}=1") || part == key)
+}
+
+fn relocate_mobile_sheets() {
+    if !crate::config::is_mobile_viewport() {
+        return;
+    }
+    let Some(body) = document().body() else { return };
+    for id in ["watchSheet", "tradeDock"] {
+        if let Some(sheet) = by_id(id) {
+            let _ = body.append_child(&sheet);
+        }
+    }
+}
+
 fn build_ticker() {
     let mut items = String::new();
     for (_, key, name) in TICKER {
@@ -382,7 +401,11 @@ fn build_ticker() {
         r#"<div class="ticker-group">{items}</div><div class="ticker-group" aria-hidden="true">{items}</div>"#
     );
     set_html("#tickerTrack", &html);
-    request_animation_frame(move || {
+    sync_ticker_shift();
+}
+
+fn sync_ticker_shift() {
+    request_animation_frame(|| {
         let Some(track) = qs("#tickerTrack").and_then(|el| el.dyn_into::<HtmlElement>().ok()) else {
             return;
         };
@@ -392,10 +415,12 @@ fn build_ticker() {
             .flatten()
             .map(|el| el.get_bounding_client_rect().width())
             .unwrap_or(0.0);
-        if width > 0.0 {
-            let seconds = (width / 52.0).round().max(35.0);
-            set_el_style(&track, "animation-duration", &format!("{seconds:.0}s"));
+        if width < 1.0 {
+            return;
         }
+        set_el_style(&track, "--ticker-shift", &format!("-{width:.3}px"));
+        let seconds = (width / 52.0).round().max(35.0);
+        set_el_style(&track, "animation-duration", &format!("{seconds:.0}s"));
     });
 }
 
@@ -424,6 +449,8 @@ fn paint_ticker(app: &Rc<RefCell<App>>) {
             let _ = change.set_class_name(&format!("tc {}", cls(Some(quote.change))));
         }
     }
+    drop(app);
+    sync_ticker_shift();
 }
 
 fn load_extra(app: Rc<RefCell<App>>) {
@@ -1824,7 +1851,7 @@ fn refresh_quotes(app: Rc<RefCell<App>>) {
                 if let Some(quote) = quote {
                     apply_quote(&app, quote);
                 }
-                paint_watch(&app);
+                update_watch_quotes(&app);
             }
         }
         let app = app_next;
@@ -1923,13 +1950,7 @@ fn parse_bar(row: &Value) -> Option<Bar> {
     })
 }
 
-fn paint_watch(app: &Rc<RefCell<App>>) {
-    let state = app.borrow();
-    let rows = if state.watch_tab == "mine" {
-        state.mine.clone()
-    } else {
-        state.watch.clone()
-    };
+fn watch_rows_html(state: &App, rows: &[Symbol]) -> String {
     let active_id = state
         .panes
         .get(state.active)
@@ -1943,7 +1964,7 @@ fn paint_watch(app: &Rc<RefCell<App>>) {
             r#"<div class="wrow {}" data-id="{}">
               <div class="info"><div class="tk">{}</div><div class="nm">{}</div></div>
               <div><div class="px">{}</div><div class="pc {}">{}</div></div>
-              <div class="st {}" data-star="{}">{}</div>
+              <button type="button" class="st {}" data-star="{}" aria-label="{} {} {} list">{}</button>
             </div>"#,
             if row.id == active_id { "on" } else { "" },
             esc(&row.id),
@@ -1962,13 +1983,191 @@ fn paint_watch(app: &Rc<RefCell<App>>) {
             },
             if starred { "on" } else { "" },
             esc(&row.id),
+            if starred { "Remove" } else { "Add" },
+            esc(&row.ticker),
+            if starred { "from My" } else { "to My" },
             if starred { "★" } else { "☆" }
         ));
     }
-    if html.is_empty() {
-        html = r#"<div class="sym-empty">No symbols</div>"#.into();
+    html
+}
+
+fn paint_watch(app: &Rc<RefCell<App>>) {
+    let state = app.borrow();
+    let rows = if state.watch_searching {
+        state.watch_search_rows.clone()
+    } else if state.watch_tab == "mine" {
+        state.mine.clone()
+    } else {
+        state.watch.clone()
+    };
+    let html = watch_rows_html(&state, &rows);
+    if !html.is_empty() {
+        set_html("#watchList", &html);
+        return;
     }
-    set_html("#watchList", &html);
+    let empty = if state.watch_searching {
+        if input_value("#watchSearch").trim().is_empty() {
+            r#"<div class="watch-empty"><b>Search MARKT</b><span>Stocks, indices, F&amp;O, commodities and crypto.</span></div>"#
+        } else {
+            r#"<div class="watch-empty"><b>No matches</b><span>Try a ticker or company name.</span></div>"#
+        }
+    } else if state.watch_tab == "mine" {
+        r#"<div class="watch-empty"><b>Your list is empty</b><span>Tap ☆ on any symbol to keep it here.</span></div>"#
+    } else {
+        r#"<div class="watch-empty"><b>No symbols</b><span>Try another market category.</span></div>"#
+    };
+    set_html("#watchList", empty);
+}
+
+fn update_watch_quotes(app: &Rc<RefCell<App>>) {
+    let state = app.borrow();
+    for row in qsa("#watchList .wrow") {
+        let Some(id) = dataset(&row, "id") else { continue };
+        let quote = state.quotes.get(&id).cloned().unwrap_or_default();
+        if let Some(price) = row.query_selector(".px").ok().flatten() {
+            price.set_text_content(Some(&if quote.price != 0.0 {
+                nf(Some(quote.price), 2)
+            } else {
+                "—".into()
+            }));
+        }
+        if let Some(change) = row.query_selector(".pc").ok().flatten() {
+            change.set_text_content(Some(&if quote.change_pct != 0.0 {
+                format!("{}%", signed(Some(quote.change_pct), 2))
+            } else {
+                String::new()
+            }));
+            let _ = change.set_class_name(&format!("pc {}", cls(Some(quote.change_pct))));
+        }
+    }
+}
+
+fn load_watch_search(app: Rc<RefCell<App>>, query: String, generation: u64) {
+    spawn_local(async move {
+        let url = format!("/api/charts/search?q={}&cat=all", encode(&query));
+        let Ok(value) = fetch_json(&url).await else { return };
+        if app.borrow().watch_search_gen != generation {
+            return;
+        }
+        let rows: Vec<Symbol> = value
+            .get("results")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .take(30)
+                    .filter_map(|row| serde_json::from_value::<Symbol>(row.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !rows.is_empty() {
+            let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+            let quote_url = format!("/api/charts/quotes?ids={}", encode(&ids.join(",")));
+            if let Ok(value) = fetch_json(&quote_url).await {
+                if app.borrow().watch_search_gen != generation {
+                    return;
+                }
+                let mut state = app.borrow_mut();
+                if let Some(rows) = value.get("quotes").and_then(Value::as_array) {
+                    for row in rows {
+                        if let Ok(quote) = serde_json::from_value::<Quote>(row.clone()) {
+                            state.quotes.insert(quote.id.clone(), quote);
+                        }
+                    }
+                }
+            }
+        }
+        {
+            let mut state = app.borrow_mut();
+            if state.watch_search_gen != generation {
+                return;
+            }
+            state.watch_search_rows = rows;
+        }
+        paint_watch(&app);
+    });
+}
+
+fn set_watch_search(app: &Rc<RefCell<App>>, on: bool) {
+    {
+        let mut state = app.borrow_mut();
+        state.watch_searching = on;
+        state.watch_search_gen = state.watch_search_gen.wrapping_add(1);
+        state.watch_search_rows.clear();
+    }
+    if on {
+        show("#watchSearchPanel");
+        if let Some(button) = by_id("watchSearchBtn") {
+            let _ = button.set_attribute("aria-expanded", "true");
+            toggle_el_class(&button, "on", true);
+        }
+        focus_input("#watchSearch");
+    } else {
+        hide("#watchSearchPanel");
+        if let Some(button) = by_id("watchSearchBtn") {
+            let _ = button.set_attribute("aria-expanded", "false");
+            toggle_el_class(&button, "on", false);
+        }
+        set_input_value("#watchSearch", "");
+    }
+    paint_watch(app);
+}
+
+fn close_watch_search(app: &Rc<RefCell<App>>) {
+    {
+        let mut state = app.borrow_mut();
+        state.watch_searching = false;
+        state.watch_search_rows.clear();
+        state.watch_search_gen = state.watch_search_gen.wrapping_add(1);
+    }
+    hide("#watchSearchPanel");
+    if let Some(button) = by_id("watchSearchBtn") {
+        let _ = button.set_attribute("aria-expanded", "false");
+        toggle_el_class(&button, "on", false);
+    }
+    set_input_value("#watchSearch", "");
+    paint_watch(app);
+}
+
+fn bind_watch_search(app: &Rc<RefCell<App>>) {
+    if let Some(button) = by_id("watchSearchBtn") {
+        let app = app.clone();
+        on_click(&button, move |_event| {
+            let on = !app.borrow().watch_searching;
+            set_watch_search(&app, on);
+        });
+    }
+    if let Some(button) = by_id("watchSearchCancel") {
+        let app = app.clone();
+        on_click(&button, move |_event| close_watch_search(&app));
+    }
+    let Some(input) = qs("#watchSearch") else { return };
+    {
+        let app = app.clone();
+        on_input(&input, move |_event| {
+            let query = input_value("#watchSearch").trim().to_string();
+            let generation = {
+                let mut state = app.borrow_mut();
+                state.watch_search_gen = state.watch_search_gen.wrapping_add(1);
+                state.watch_search_gen
+            };
+            if query.is_empty() {
+                app.borrow_mut().watch_search_rows.clear();
+                paint_watch(&app);
+                return;
+            }
+            let app_next = app.clone();
+            set_timeout(180, move || load_watch_search(app_next, query, generation));
+        });
+    }
+    {
+        let app = app.clone();
+        on_keydown(&input, move |event| {
+            if event.key() == "Escape" {
+                close_watch_search(&app);
+            }
+        });
+    }
 }
 
 fn bind_watch_list(app: &Rc<RefCell<App>>) {
@@ -1979,6 +2178,7 @@ fn bind_watch_list(app: &Rc<RefCell<App>>) {
             return;
         };
         if let Ok(Some(star)) = target.closest(".st") {
+            event.prevent_default();
             event.stop_propagation();
             let Some(id) = dataset(&star, "star") else { return };
             toggle_mine(&app_click, &id);
@@ -1986,12 +2186,15 @@ fn bind_watch_list(app: &Rc<RefCell<App>>) {
         }
         let Some(row) = target.closest(".wrow").ok().flatten() else { return };
         let Some(id) = dataset(&row, "id") else { return };
-        let meta = app_click
-            .borrow()
-            .watch
-            .iter()
-            .find(|item| item.id == id)
-            .cloned()
+        let meta = {
+            let state = app_click.borrow();
+            state
+                .watch
+                .iter()
+                .chain(state.watch_search_rows.iter())
+                .find(|item| item.id == id)
+                .cloned()
+        }
             .or_else(|| app_click.borrow().quotes.get(&id).map(|quote| Symbol {
                 id: quote.id.clone(),
                 ticker: quote.id.split('|').last().unwrap_or(&quote.id).to_string(),
@@ -2015,8 +2218,19 @@ fn toggle_mine(app: &Rc<RefCell<App>>, id: &str) {
     let starred = app.borrow().mine.iter().any(|item| item.id == id);
     if starred {
         app.borrow_mut().mine.retain(|item| item.id != id);
-    } else if let Some(row) = app.borrow().watch.iter().find(|item| item.id == id).cloned() {
-        app.borrow_mut().mine.push(mine_meta(&row));
+    } else {
+        let meta = {
+            let state = app.borrow();
+            state
+                .watch
+                .iter()
+                .chain(state.watch_search_rows.iter())
+                .find(|item| item.id == id)
+                .cloned()
+        };
+        if let Some(row) = meta {
+            app.borrow_mut().mine.push(mine_meta(&row));
+        }
     }
     save_mine(app);
     paint_watch(app);
@@ -2640,6 +2854,10 @@ fn bind_watch_tabs(app: &Rc<RefCell<App>>) {
         let Some(cat) = dataset(&button, "cat") else { continue };
         let app = app.clone();
         on_click(&button, move |_event| {
+            let searching = app.borrow().watch_searching;
+            if searching {
+                close_watch_search(&app);
+            }
             app.borrow_mut().watch_cat = cat.clone();
             app.borrow_mut().watch_tab = "markets".into();
             for item in qsa("#watchTabs button") {
@@ -2655,6 +2873,10 @@ fn bind_watch_tabs(app: &Rc<RefCell<App>>) {
         let Some(tab) = dataset(&button, "tab") else { continue };
         let app = app.clone();
         on_click(&button, move |_event| {
+            let searching = app.borrow().watch_searching;
+            if searching {
+                close_watch_search(&app);
+            }
             app.borrow_mut().watch_tab = tab.clone();
             for item in qsa(".watch-head button") {
                 toggle_el_class(&item, "on", dataset(&item, "tab").as_deref() == Some(tab.as_str()));
@@ -2761,6 +2983,10 @@ fn set_body_class(name: &str, on: bool) {
 }
 
 fn close_chart_sheets(app: &Rc<RefCell<App>>) {
+    let searching = app.borrow().watch_searching;
+    if searching {
+        close_watch_search(app);
+    }
     set_body_class("tools-open", false);
     set_body_class("watch-open", false);
     set_body_class("iv-open", false);
@@ -2786,6 +3012,10 @@ fn open_tools_sheet() {
 }
 
 fn open_watch_sheet(app: &Rc<RefCell<App>>) {
+    let searching = app.borrow().watch_searching;
+    if searching {
+        close_watch_search(app);
+    }
     hide("#ivMenu");
     set_body_class("tools-open", false);
     set_body_class("iv-open", false);
