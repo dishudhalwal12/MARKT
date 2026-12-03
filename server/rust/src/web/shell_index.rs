@@ -1,4 +1,10 @@
-<!doctype html>
+//! MARKT Live Charts document shell.
+//!
+//! Generated from the former `public/index.html` static asset. This is the exact byte
+//! sequence the browser receives; edit it deliberately and re-check the
+//! `web::tests::golden_bytes` fingerprints.
+
+pub const INDEX_HTML: &str = r##"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -277,3 +283,4 @@
 </script>
 </body>
 </html>
+"##;
