@@ -785,12 +785,18 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     let tap_app = app.clone();
     let tap_suppress = suppress_click_until.clone();
     on(&element, "pointerup", move |event: web_sys::PointerEvent| {
-        if !event.is_primary() || chart_tap_ignored(&event) {
+        if !event.is_primary() {
             if event.pointer_type() == "touch" {
                 suppress_chart_click_for(&tap_suppress, 700.0);
             }
             up_start.set(None);
             up_last.set(None);
+            return;
+        }
+        if chart_tap_ignored(&event) {
+            up_start.set(None);
+            up_last.set(None);
+            up_active.set(None);
             return;
         }
         let Some((started, start_x, start_y)) = up_start.take() else { return };
