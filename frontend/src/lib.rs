@@ -15,7 +15,13 @@ pub fn boot() {
 
 #[wasm_bindgen]
 pub fn start() {
-    let path = util::window()
+    let window = util::window();
+    if window.navigator().user_agent().unwrap_or_default().contains("Android") {
+        if let Some(root) = util::document().document_element() {
+            let _ = root.class_list().add_1("android");
+        }
+    }
+    let path = window
         .location()
         .pathname()
         .unwrap_or_else(|_| "/".into());

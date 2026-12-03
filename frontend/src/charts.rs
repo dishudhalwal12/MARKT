@@ -5,7 +5,7 @@ use std::{
 };
 
 use chrono::{Datelike, TimeZone, Timelike, Utc};
-use js_sys::Map;
+use js_sys::{Map, Reflect};
 use serde_json::{json, Value};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::spawn_local;
@@ -267,6 +267,7 @@ pub fn init() {
     relocate_sheets(crate::config::is_mobile_viewport());
     crate::trade::init(&app);
     bind_mobile_shell(&app);
+    bind_android_back(&app);
     sync_mobile_tools(&app);
     if query_flag("watch") {
         let app_open = app.clone();
@@ -3647,6 +3648,66 @@ fn set_body_class(name: &str, on: bool) {
     if let Some(body) = document().body() {
         let _ = body.class_list().toggle_with_force(name, on);
     }
+}
+
+fn chart_overlay_open() -> bool {
+    let sheet = document()
+        .body()
+        .map(|body| {
+            let classes = body.class_list();
+            classes.contains("sheet-open")
+                || classes.contains("tools-open")
+                || classes.contains("watch-open")
+                || classes.contains("trade-open")
+                || classes.contains("iv-open")
+        })
+        .unwrap_or(false);
+    if sheet {
+        return true;
+    }
+    ["#symDrop", "#watchSearchPanel", "#typeMenu", "#indMenu", "#layoutMenu", "#ivMenu"]
+        .iter()
+        .any(|selector| {
+            qs(selector)
+                .map(|element| !element.class_list().contains("hidden"))
+                .unwrap_or(false)
+        })
+}
+
+/// Android back is driven from MainActivity. It calls this JS hook and only
+/// exits the activity when the hook returns false, so open sheets always win.
+/// Keeping the decision in Rust/WASM means the same overlay state drives both
+/// platforms.
+fn bind_android_back(app: &Rc<RefCell<App>>) {
+    let window = window();
+    let ua = window.navigator().user_agent().unwrap_or_default();
+    if !ua.contains("Android") {
+        return;
+    }
+    if Reflect::get(&window, &JsValue::from_str("__MARKT_BACK__"))
+        .ok()
+        .map(|value| value.is_function())
+        .unwrap_or(false)
+    {
+        return;
+    }
+
+    let app = app.clone();
+    let callback = Closure::<dyn FnMut() -> JsValue>::new(move || {
+        if document().fullscreen_element().is_some() {
+            let _ = document().exit_fullscreen();
+            return JsValue::TRUE;
+        }
+        if chart_overlay_open() {
+            close_chart_sheets(&app);
+            close_search(&app);
+            refresh_sheet_state();
+            return JsValue::TRUE;
+        }
+        JsValue::FALSE
+    });
+    let _ = Reflect::set(&window, &JsValue::from_str("__MARKT_BACK__"), callback.as_ref());
+    callback.forget();
 }
 
 fn close_chart_sheets(app: &Rc<RefCell<App>>) {

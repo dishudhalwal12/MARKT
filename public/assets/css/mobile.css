@@ -2171,3 +2171,30 @@
     transition: none !important;
   }
 }
+
+/* Android WebView polish. The class is added by the Rust/WASM boot path for
+   Android only, so iOS and desktop selectors remain byte-for-byte unchanged. */
+html.android,
+html.android body {
+  background: #000;
+  overscroll-behavior: none;
+}
+
+html.android {
+  color-scheme: dark;
+}
+
+html.android * {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html.android *,
+html.android ::-webkit-scrollbar {
+  scrollbar-width: none;
+}
+
+html.android ::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
