@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
 };
@@ -264,7 +264,7 @@ pub fn init() {
     bind_keyboard(&app);
     bind_watch_list(&app);
     bind_watch_search(&app);
-    relocate_mobile_sheets();
+    relocate_sheets(crate::config::is_mobile_viewport());
     crate::trade::init(&app);
     bind_mobile_shell(&app);
     sync_mobile_tools(&app);
@@ -380,14 +380,37 @@ fn query_flag(key: &str) -> bool {
         .any(|part| part == format!("{key}=1") || part == key)
 }
 
-fn relocate_mobile_sheets() {
-    if !crate::config::is_mobile_viewport() {
-        return;
-    }
-    let Some(body) = document().body() else { return };
-    for id in ["watchSheet", "tradeDock"] {
-        if let Some(sheet) = by_id(id) {
-            let _ = body.append_child(&sheet);
+fn relocate_sheets(mobile: bool) {
+    if mobile {
+        let Some(body) = document().body() else { return };
+        for id in ["watchSheet", "tradeDock"] {
+            let Some(sheet) = by_id(id) else { continue };
+            let already_on_body = sheet
+                .parent_element()
+                .map(|parent| parent.tag_name() == "BODY")
+                .unwrap_or(false);
+            if !already_on_body {
+                let _ = body.append_child(&sheet);
+            }
+        }
+    } else {
+        if let (Some(chart_body), Some(watch)) = (qs(".chart-body"), by_id("watchSheet")) {
+            let already_placed = watch
+                .parent_element()
+                .map(|parent| parent.class_list().contains("chart-body"))
+                .unwrap_or(false);
+            if !already_placed {
+                let _ = chart_body.append_child(&watch);
+            }
+        }
+        if let (Some(card), Some(dock)) = (by_id("chartCard"), by_id("tradeDock")) {
+            let already_placed = dock
+                .parent_element()
+                .map(|parent| parent.id() == "chartCard")
+                .unwrap_or(false);
+            if !already_placed {
+                let _ = card.append_child(&dock);
+            }
         }
     }
 }
@@ -651,6 +674,7 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     let chart = api::create_chart(&element, &options);
     apply_time_scale(app, &chart);
     let index = app.borrow().panes.len();
+    add_zoom_pill(&element, app, index);
     let ruler = element
         .query_selector(".pane-ruler")
         .ok()
@@ -696,23 +720,56 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     }) as Box<dyn FnMut(JsValue)>);
     api::call1(&chart, "subscribeClick", click.as_ref());
 
-    let release_app = app.clone();
-    on(&element, "pointerup", move |event: web_sys::PointerEvent| {
-        if event.pointer_type() == "touch" {
-            release_ruler_cursor(&release_app, index);
+    // Double-tap auto-fit. This observes taps only; it never prevents default,
+    // so LWC keeps ownership of panning, pinch and crosshair tracking.
+    let tap_start = Rc::new(Cell::new(None::<(f64, f64, f64)>));
+    let last_tap = Rc::new(Cell::new(None::<(f64, f64, f64)>));
+    let down_start = tap_start.clone();
+    on(&element, "pointerdown", move |event: web_sys::PointerEvent| {
+        if chart_tap_ignored(&event) || !event.is_primary() {
+            down_start.set(None);
+            return;
         }
+        down_start.set(Some((
+            event.time_stamp(),
+            event.client_x() as f64,
+            event.client_y() as f64,
+        )));
     });
-    let cancel_app = app.clone();
+    let up_start = tap_start.clone();
+    let up_last = last_tap.clone();
+    let tap_app = app.clone();
+    on(&element, "pointerup", move |event: web_sys::PointerEvent| {
+        if chart_tap_ignored(&event) || !event.is_primary() {
+            up_start.set(None);
+            up_last.set(None);
+            return;
+        }
+        let Some((started, start_x, start_y)) = up_start.take() else { return };
+        let now = event.time_stamp();
+        let x = event.client_x() as f64;
+        let y = event.client_y() as f64;
+        let moved = ((x - start_x).powi(2) + (y - start_y).powi(2)).sqrt();
+        if now - started > 320.0 || moved > 14.0 {
+            up_last.set(None);
+            return;
+        }
+        if let Some((last_time, last_x, last_y)) = up_last.get() {
+            let gap = now - last_time;
+            let distance = ((x - last_x).powi(2) + (y - last_y).powi(2)).sqrt();
+            if gap <= 340.0 && distance <= 28.0 {
+                up_last.set(None);
+                reset_chart(&tap_app, index);
+                return;
+            }
+        }
+        up_last.set(Some((now, x, y)));
+    });
+    let cancel_start = tap_start.clone();
+    let cancel_last = last_tap.clone();
     on(&element, "pointercancel", move |_event: web_sys::PointerEvent| {
-        release_ruler_cursor(&cancel_app, index);
-    });
-    let touch_end_app = app.clone();
-    on(&element, "touchend", move |_event: web_sys::Event| {
-        release_ruler_cursor(&touch_end_app, index);
-    });
-    let touch_cancel_app = app.clone();
-    on(&element, "touchcancel", move |_event: web_sys::Event| {
-        release_ruler_cursor(&touch_cancel_app, index);
+        cancel_start.set(None);
+        cancel_last.set(None);
     });
 
     let app_range = app.clone();
@@ -752,6 +809,53 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     app.borrow_mut().panes.push(pane);
     paint_pane_head(app, index);
     kick_ruler(app, index);
+}
+
+fn chart_tap_ignored(event: &web_sys::PointerEvent) -> bool {
+    if event.pointer_type() != "touch" {
+        return true;
+    }
+    let Some(target) = event.target() else { return false };
+    let Some(element) = target.dyn_into::<Element>().ok() else { return false };
+    element
+        .closest(".m-zoom-pill, .pane-head, button, a")
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+fn add_zoom_pill(element: &HtmlElement, app: &Rc<RefCell<App>>, index: usize) {
+    let Some(template) = qs("#mZoomPillTemplate")
+        .and_then(|node| node.dyn_into::<web_sys::HtmlTemplateElement>().ok())
+    else {
+        return;
+    };
+    let Some(source) = template.content().first_element_child() else { return };
+    let Ok(node) = source.clone_node_with_deep(true) else { return };
+    let Ok(pill) = node.dyn_into::<HtmlElement>() else { return };
+    if element.append_child(&pill).is_err() {
+        return;
+    }
+    let Ok(buttons) = pill.query_selector_all("button") else { return };
+    for offset in 0..buttons.length() {
+        let Some(button) = buttons.item(offset).and_then(|node| node.dyn_into::<HtmlElement>().ok()) else {
+            continue;
+        };
+        let Some(action) = dataset(&button, "mzoom") else { continue };
+        let app = app.clone();
+        on_click(&button, move |_event| {
+            if app.borrow().active != index {
+                set_active(&app, index);
+            }
+            crate::config::haptic("light");
+            match action.as_str() {
+                "in" => zoom_chart(&app, index, "zoomin"),
+                "out" => zoom_chart(&app, index, "zoomout"),
+                "reset" => reset_chart(&app, index),
+                _ => {}
+            }
+        });
+    }
 }
 
 fn add_main_series_to_pane(pane: &mut Pane, chart_type: &str) {
@@ -809,27 +913,6 @@ fn ruler_live_price(pane: &Pane) -> Option<f64> {
         })
 }
 
-fn clear_ruler_cursor(app: &Rc<RefCell<App>>, index: usize) {
-    {
-        let mut state = app.borrow_mut();
-        let Some(pane) = state.panes.get_mut(index) else { return };
-        let Some(ruler) = pane.ruler.as_mut() else { return };
-        if ruler.cursor_y.is_none() && ruler.cursor_price.is_none() {
-            return;
-        }
-        ruler.cursor_y = None;
-        ruler.cursor_price = None;
-        ruler.dirty = true;
-    }
-    kick_ruler(app, index);
-}
-
-fn release_ruler_cursor(app: &Rc<RefCell<App>>, index: usize) {
-    clear_ruler_cursor(app, index);
-    let app = app.clone();
-    set_timeout(40, move || clear_ruler_cursor(&app, index));
-}
-
 fn kick_ruler(app: &Rc<RefCell<App>>, index: usize) {
     let start = {
         let mut state = app.borrow_mut();
@@ -883,6 +966,16 @@ fn ruler_frame(app: Rc<RefCell<App>>, index: usize) {
         }
 
         let cursor_y = ruler.cursor_y;
+        // Re-derive the scrubbed price every frame. Pinch, autoscale and
+        // momentum panning move the price scale under a stationary crosshair.
+        let cursor_price = cursor_y.and_then(|y| {
+            main.as_ref()
+                .and_then(|main| api::coordinate_to_price(main, y))
+        });
+        if cursor_price != ruler.cursor_price {
+            ruler.cursor_price = cursor_price;
+            ruler.dirty = true;
+        }
         let Some(target) = cursor_y.or(live_y) else {
             ruler.looping = false;
             return;
@@ -896,7 +989,7 @@ fn ruler_frame(app: Rc<RefCell<App>>, index: usize) {
         ruler.display_y = Some(display);
         let moved = previous.map_or(true, |previous| (previous - display).abs() > 0.01);
         let label_price = if cursor_y.is_some() {
-            ruler.cursor_price.or(live_price)
+            cursor_price.or(live_price)
         } else {
             live_price
         };
@@ -1049,7 +1142,7 @@ fn sync_price_scale_mode(app: &Rc<RefCell<App>>) {
             }
             pane.chart.clone()
         };
-        api::apply_price_scale_mode(&chart, mobile);
+        api::apply_chart_mode(&chart, mobile);
         if mobile {
             kick_ruler(app, index);
         }
@@ -1891,6 +1984,12 @@ fn on_visible_range(app: Rc<RefCell<App>>, index: usize, range: JsValue) {
     let from = api::get(&range, "from").as_f64().unwrap_or(0.0);
     let to = api::get(&range, "to").as_f64().unwrap_or(0.0);
     kick_ruler(&app, index);
+    // LWC can finish its autoscale after this callback. A second kick on the
+    // next frame catches the settled price-scale range during pinch/pan.
+    if crate::config::is_mobile_viewport() {
+        let settle_app = app.clone();
+        request_animation_frame(move || kick_ruler(&settle_app, index));
+    }
     let should_load = {
         let Ok(state) = app.try_borrow() else { return };
         let Some(pane) = state.panes.get(index) else { return };
@@ -1912,7 +2011,9 @@ fn on_crosshair(app: Rc<RefCell<App>>, index: usize, param: JsValue) {
         .get(index)
         .map(|pane| (pane.el.client_height() as f64 - RULER_TIME_SCALE_HEIGHT).max(0.0))
         .unwrap_or(0.0);
-    let cursor_y = if time_missing || point_missing {
+    // The ruler follows the pointer even in the empty right-offset margin,
+    // where LWC reports no candle time. Time is only needed for OHLC.
+    let cursor_y = if point_missing {
         None
     } else {
         api::get(&point, "y")
@@ -2810,6 +2911,44 @@ fn bind_search(app: &Rc<RefCell<App>>) {
     });
 }
 
+fn zoom_chart(app: &Rc<RefCell<App>>, index: usize, direction: &str) {
+    let chart = {
+        let state = app.borrow();
+        let Some(pane) = state.panes.get(index) else { return };
+        pane.chart.clone()
+    };
+    let range = api::visible_range(&chart);
+    let from = api::get(&range, "from").as_f64();
+    let to = api::get(&range, "to").as_f64();
+    if let (Some(from), Some(to)) = (from, to) {
+        let mid = (from + to) / 2.0;
+        let half = ((to - from) / 2.0 * if direction == "zoomin" { 0.75 } else { 1.35 }).max(5.0);
+        api::set_visible_range(&chart, mid - half, mid + half);
+    }
+    kick_ruler(app, index);
+    let settle_app = app.clone();
+    request_animation_frame(move || kick_ruler(&settle_app, index));
+}
+
+fn go_live(app: &Rc<RefCell<App>>, index: usize) {
+    let chart = {
+        let state = app.borrow();
+        let Some(pane) = state.panes.get(index) else { return };
+        pane.chart.clone()
+    };
+    api::scroll_to_realtime(&chart);
+    api::set_price_auto_scale(&chart, true);
+    kick_ruler(app, index);
+    let settle_app = app.clone();
+    request_animation_frame(move || kick_ruler(&settle_app, index));
+}
+
+fn reset_chart(app: &Rc<RefCell<App>>, index: usize) {
+    let range = app.borrow().range.clone();
+    apply_range(app, index, &range, false);
+    go_live(app, index);
+}
+
 fn set_tool(app: &Rc<RefCell<App>>, tool: &str) {
     app.borrow_mut().tool = tool.into();
     for button in qsa("#rail .rail-btn") {
@@ -2820,26 +2959,16 @@ fn set_tool(app: &Rc<RefCell<App>>, tool: &str) {
         set_el_style(&grid, "cursor", if tool == "hline" { "crosshair" } else { "default" });
     }
     let active = app.borrow().active;
-    let (chart, _) = {
-        let state = app.borrow();
-        let Some(pane) = state.panes.get(active) else { return };
-        (pane.chart.clone(), ())
-    };
+    if app.borrow().panes.get(active).is_none() {
+        return;
+    }
     match tool {
         "zoomin" | "zoomout" => {
-            let range = api::visible_range(&chart);
-            let from = api::get(&range, "from").as_f64();
-            let to = api::get(&range, "to").as_f64();
-            if let (Some(from), Some(to)) = (from, to) {
-                let mid = (from + to) / 2.0;
-                let half = ((to - from) / 2.0 * if tool == "zoomin" { 0.75 } else { 1.35 }).max(5.0);
-                api::set_visible_range(&chart, mid - half, mid + half);
-            }
+            zoom_chart(app, active, tool);
             set_tool(app, "cross");
         }
         "reset" => {
-            let range = app.borrow().range.clone();
-            apply_range(app, active, &range, false);
+            reset_chart(app, active);
             set_tool(app, "cross");
         }
         "clear" => {
@@ -3182,9 +3311,7 @@ fn bind_ranges(app: &Rc<RefCell<App>>) {
         let app = app.clone();
         on_click(&button, move |_event| {
             let active = app.borrow().active;
-            if let Some(pane) = app.borrow().panes.get(active) {
-                api::scroll_to_realtime(&pane.chart);
-            }
+            go_live(&app, active);
         });
     }
 }
@@ -3523,8 +3650,10 @@ fn bind_mobile_shell(app: &Rc<RefCell<App>>) {
 
     let resize_app = app.clone();
     on(&window(), "resize", move |_event: web_sys::Event| {
+        let mobile = crate::config::is_mobile_viewport();
+        relocate_sheets(mobile);
         sync_price_scale_mode(&resize_app);
-        if crate::config::is_mobile_viewport() {
+        if mobile {
             let layout = resize_app.borrow().layout;
             if layout > 2 {
                 set_layout(&resize_app, 2);

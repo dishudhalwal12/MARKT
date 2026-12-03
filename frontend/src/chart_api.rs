@@ -110,6 +110,45 @@ pub fn base_chart_options() -> JsValue {
     }))
 }
 
+pub fn interaction_options(mobile: bool) -> JsValue {
+    if mobile {
+        to_js(&json!({
+            "trackingMode": {"exitMode": 0},
+            "handleScroll": {
+                "horzTouchDrag": true,
+                "vertTouchDrag": false,
+                "mouseWheel": true,
+                "pressedMouseMove": true
+            },
+            "handleScale": {
+                "pinch": true,
+                "mouseWheel": true,
+                "axisPressedMouseMove": {"time": true, "price": false},
+                "axisDoubleClickReset": {"time": true, "price": true}
+            },
+            "kineticScroll": {"touch": true, "mouse": false}
+        }))
+    } else {
+        // LWC v5 defaults, applied only when crossing back from mobile.
+        to_js(&json!({
+            "trackingMode": {"exitMode": 1},
+            "handleScroll": {
+                "horzTouchDrag": true,
+                "vertTouchDrag": true,
+                "mouseWheel": true,
+                "pressedMouseMove": true
+            },
+            "handleScale": {
+                "pinch": true,
+                "mouseWheel": true,
+                "axisPressedMouseMove": {"time": true, "price": true},
+                "axisDoubleClickReset": {"time": true, "price": true}
+            },
+            "kineticScroll": {"touch": true, "mouse": false}
+        }))
+    }
+}
+
 pub fn chart_options_with_formatter(formatter: &JsValue, mobile: bool) -> JsValue {
     let options = base_chart_options();
     let time_scale = get(&options, "timeScale");
@@ -120,11 +159,15 @@ pub fn chart_options_with_formatter(formatter: &JsValue, mobile: bool) -> JsValu
         let crosshair = get(&options, "crosshair");
         let hor_line = get(&crosshair, "horLine");
         set(&hor_line, "labelVisible", &JsValue::FALSE);
+        let interaction = interaction_options(true);
+        for key in ["trackingMode", "handleScroll", "handleScale", "kineticScroll"] {
+            set(&options, key, &get(&interaction, key));
+        }
     }
     options
 }
 
-pub fn apply_price_scale_mode(chart: &JsValue, mobile: bool) {
+pub fn apply_chart_mode(chart: &JsValue, mobile: bool) {
     let scale = price_scale(chart, "right");
     call1(
         &scale,
@@ -135,6 +178,16 @@ pub fn apply_price_scale_mode(chart: &JsValue, mobile: bool) {
         chart,
         "applyOptions",
         &to_js(&json!({"crosshair": {"horLine": {"labelVisible": !mobile}}})),
+    );
+    call1(chart, "applyOptions", &interaction_options(mobile));
+}
+
+pub fn set_price_auto_scale(chart: &JsValue, enabled: bool) {
+    let scale = price_scale(chart, "right");
+    call1(
+        &scale,
+        "applyOptions",
+        &to_js(&json!({"autoScale": enabled})),
     );
 }
 

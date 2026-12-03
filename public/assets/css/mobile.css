@@ -4,6 +4,7 @@
 .m-quote,
 .m-icon-btn,
 .m-tf-strip,
+.m-zoom-pill,
 .td-quick,
 .rt-short,
 .bottom-nav,
@@ -339,6 +340,12 @@
     overscroll-behavior: contain;
   }
 
+  body.charts-body .pane {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
   .range-bar {
     display: flex;
     align-items: center;
@@ -436,6 +443,60 @@
     z-index: 5;
     pointer-events: none;
     background: transparent;
+  }
+
+  .m-zoom-pill {
+    display: flex;
+    align-items: center;
+    position: absolute;
+    left: 10px;
+    bottom: 32px;
+    z-index: 6;
+    height: 34px;
+    padding: 2px;
+    border: 1px solid rgba(245, 245, 247, 0.12);
+    border-radius: 999px;
+    background: rgba(14, 14, 18, 0.72);
+    -webkit-backdrop-filter: blur(12px) saturate(160%);
+    backdrop-filter: blur(12px) saturate(160%);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(245, 245, 247, 0.04);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .m-zoom-pill button {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 30px;
+    padding: 0;
+    border-radius: 999px;
+    color: rgba(245, 245, 247, 0.7);
+    background: transparent;
+    font-size: 17px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition: background 0.12s ease, color 0.12s ease, transform 0.12s ease;
+  }
+
+  .m-zoom-pill button + button {
+    margin-left: 1px;
+  }
+
+  .m-zoom-pill button[data-mzoom="reset"] {
+    color: rgba(245, 245, 247, 0.6);
+    font-size: 14px;
+  }
+
+  .m-zoom-pill button:active {
+    color: var(--txt);
+    background: rgba(245, 245, 247, 0.12);
+    transform: scale(0.94);
   }
 
   /* ------------------------------------------------------------ bottom nav */

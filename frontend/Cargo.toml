@@ -12,7 +12,7 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
   "Window", "Document", "Element", "HtmlElement", "HtmlInputElement", "HtmlAnchorElement",
-  "HtmlCanvasElement", "HtmlSelectElement", "CanvasRenderingContext2d", "TextMetrics", "Node", "NodeList", "DomTokenList", "CssStyleDeclaration", "DomRect",
+  "HtmlCanvasElement", "HtmlSelectElement", "HtmlTemplateElement", "CanvasRenderingContext2d", "TextMetrics", "Node", "NodeList", "DomTokenList", "CssStyleDeclaration", "DomRect",
   "Event", "EventTarget", "MouseEvent", "PointerEvent", "KeyboardEvent", "MessageEvent",
   "EventSource", "Storage", "Location", "console", "Navigator",
   "Request", "RequestInit", "RequestMode", "Response", "Headers",
