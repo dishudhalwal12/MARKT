@@ -2,12 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>MARKT — Live Charts</title>
 <link rel="icon" href="/favicon.svg">
 <link rel="stylesheet" href="/assets/css/styles.css">
 <link rel="stylesheet" href="/assets/css/charts.css">
 <link rel="stylesheet" href="/assets/css/trade.css">
+<link rel="stylesheet" href="/assets/css/mobile.css">
 </head>
 <body class="charts-body">
 
@@ -22,6 +26,8 @@
   <div class="page-head">
     <a class="wordmark" href="/">MARKT</a>
     <h1>Live Charts</h1>
+    <a class="desk-link" href="/dashboard.html">Markets →</a>
+    <a class="desk-link" href="/?trade=1">Paper</a>
     <div class="cat-pills" id="cats">
       <button data-cat="popular" class="on">Popular</button>
       <button data-cat="indices">Indices</button>
@@ -44,6 +50,15 @@
         <input id="symSearch" autocomplete="off" spellcheck="false" value="NIFTY" aria-label="Symbol">
         <div class="sym-drop hidden" id="symDrop"></div>
       </div>
+
+      <div class="m-quote" id="mQuote" aria-live="polite">
+        <span class="m-price" id="mPrice">—</span>
+        <span class="m-chg" id="mChg"></span>
+        <span class="m-sse" id="mSseDot" title="Live stream"></span>
+      </div>
+      <button class="m-icon-btn" id="mMenuBtn" aria-label="Chart settings" title="Chart settings">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/></svg>
+      </button>
 
       <div class="tf-group">
         <div class="pills tf" id="tf">
@@ -125,6 +140,17 @@
       </button>
     </div>
 
+    <div class="m-tf-strip" id="mTf" aria-label="Chart timeframe">
+      <button data-iv="1s">1s</button>
+      <button data-iv="5s">5s</button>
+      <button data-iv="1m">1m</button>
+      <button data-iv="5m">5m</button>
+      <button data-iv="15m" class="on">15m</button>
+      <button data-iv="1h">1h</button>
+      <button data-iv="1D">1D</button>
+      <button class="m-tf-custom" id="mIvBtn">Custom <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
+    </div>
+
     <div class="quote-bar">
       <button class="star" id="starBtn" title="Add to My list">☆</button>
       <div class="qb-name">
@@ -188,11 +214,13 @@
             <button data-r="Max">Max</button>
           </div>
           <span class="ind-legend" id="indLegend"></span>
-          <button class="rt" id="realtime">Go to realtime</button>
+          <button class="rt" id="realtime"><span class="rt-long">Go to realtime</span><span class="rt-short">Live</span></button>
         </div>
       </div>
 
-      <aside class="watch">
+      <aside class="watch" id="watchSheet">
+        <div class="sheet-grab" aria-hidden="true"></div>
+        <button class="sheet-close watch-close" data-close-sheet aria-label="Close watchlist">✕</button>
         <div class="watch-head">
           <button class="on" data-tab="markets">Markets</button>
           <button data-tab="mine">My list</button>
@@ -227,6 +255,10 @@
           <button data-tab="missions">Missions</button>
         </div>
         <div class="td-acct" id="tdAcct">loading…</div>
+        <div class="td-quick" aria-label="Quick order">
+          <button class="buy" id="tdBuy">Buy</button>
+          <button class="sell" id="tdSell">Sell</button>
+        </div>
         <button class="td-reset" id="tdReset" title="Reset paper account">Reset</button>
         <button class="td-close" id="tdClose" title="Close">✕</button>
       </div>
@@ -263,6 +295,93 @@
 
 <div class="menu layout-menu hidden" id="layoutMenu"></div>
 
+<div class="sheet-backdrop" id="sheetBackdrop" aria-hidden="true"></div>
+<button class="chart-full-exit" id="mFsExit" aria-label="Exit fullscreen">✕ Exit</button>
+
+<section class="bottom-sheet chart-tools-sheet" id="chartToolsSheet" aria-label="Chart settings" aria-hidden="true">
+  <div class="sheet-grab" aria-hidden="true"></div>
+  <div class="sheet-head">
+    <div><b>Chart settings</b><span>Type, indicators, layout and tools</span></div>
+    <button class="sheet-close" data-close-sheet aria-label="Close chart settings">✕</button>
+  </div>
+  <div class="sheet-body">
+    <div class="sheet-label">Chart type</div>
+    <div class="sheet-seg" id="mTypes">
+      <button data-mtype="candles" class="on">Candles</button>
+      <button data-mtype="bars">Bars</button>
+      <button data-mtype="line">Line</button>
+      <button data-mtype="area">Area</button>
+    </div>
+    <div class="sheet-label">Indicators</div>
+    <div class="sheet-chips" id="mInds">
+      <button data-mind="volume" class="on">Volume</button>
+      <button data-mind="ema20">EMA 20</button>
+      <button data-mind="ema50">EMA 50</button>
+      <button data-mind="sma200">SMA 200</button>
+      <button data-mind="bb">Bollinger</button>
+      <button data-mind="vwap">VWAP</button>
+      <button data-mind="rsi">RSI</button>
+      <button data-mind="macd">MACD</button>
+    </div>
+    <div class="sheet-label">Layout</div>
+    <div class="sheet-seg" id="mLayouts">
+      <button data-mlayout="1" class="on">1 chart</button>
+      <button data-mlayout="2">2 charts</button>
+    </div>
+    <div class="sheet-label">Range</div>
+    <div class="sheet-ranges" id="mRanges">
+      <button data-mrange="1D">1D</button>
+      <button data-mrange="5D" class="on">5D</button>
+      <button data-mrange="1M">1M</button>
+      <button data-mrange="3M">3M</button>
+      <button data-mrange="6M">6M</button>
+      <button data-mrange="YTD">YTD</button>
+      <button data-mrange="1Y">1Y</button>
+      <button data-mrange="5Y">5Y</button>
+      <button data-mrange="Max">Max</button>
+    </div>
+    <div class="sheet-label">Tools</div>
+    <div class="sheet-tools" id="mTools">
+      <button data-tool="cross">Crosshair</button>
+      <button data-tool="hline">Price line</button>
+      <button data-tool="zoomin">Zoom in</button>
+      <button data-tool="zoomout">Zoom out</button>
+      <button data-tool="reset">Reset view</button>
+      <button data-tool="clear">Clear lines</button>
+    </div>
+    <div class="sheet-actions">
+      <button id="mStarBtn" class="sheet-soft sheet-wide">☆ My list</button>
+      <button id="mShotBtn" class="sheet-soft">Save image</button>
+      <button id="mFsBtn" class="sheet-soft">Fullscreen</button>
+    </div>
+  </div>
+  <div class="sheet-foot">
+    <div class="sheet-actions">
+      <button id="mBuyBtn" class="sheet-buy">Buy</button>
+      <button id="mSellBtn" class="sheet-sell">Sell</button>
+    </div>
+  </div>
+</section>
+
+<nav class="bottom-nav" aria-label="Primary navigation">
+  <a href="/" class="on" data-nav="charts" aria-current="page">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V9M9 19V5M14 19v-7M19 19V8"/></svg>
+    <span>Charts</span>
+  </a>
+  <a href="/dashboard.html" data-nav="markets">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+    <span>Markets</span>
+  </a>
+  <a href="/?watch=1" data-nav="watch" data-action="watch">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 9.7l5.4-.8z"/></svg>
+    <span>Watchlist</span>
+  </a>
+  <a href="/?trade=1" data-nav="paper" data-action="paper">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4v16M18 4v16"/><path d="M3 8h6M15 8h6M3 16h6M15 16h6"/></svg>
+    <span>Paper</span>
+  </a>
+</nav>
+
 <div class="paper-modal hidden" id="paperModal">
   <div class="pm-card">
     <div class="pm-head"><span>Session report</span><button id="pmClose">✕</button></div>
@@ -271,9 +390,6 @@
 </div>
 
 <script src="/assets/vendor/lightweight-charts.js"></script>
-<script type="module">
-  import init, { start } from '/assets/wasm/markt_frontend.js';
-  init().then(start);
-</script>
+<script type="module" src="/assets/js/boot.js"></script>
 </body>
 </html>

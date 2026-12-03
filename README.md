@@ -106,11 +106,85 @@ account. Keep it on a trusted network.
 - Automatic MIS square-off and a SQLite ledger under `data/`.
 - This is a simulator. It does not place real orders.
 
+## Mobile and Tauri v2
+
+The web build stays the primary experience. On screens up to 768px (and short
+landscape phones) MARKT switches to a mobile shell: compact chart header,
+single-row timeframe strip, fixed frosted bottom navigation, slide-up
+watchlist/paper/tools sheets and stacked cards for tables. Desktop above 768px
+keeps the existing layout.
+
+### Web
+
+```bash
+npm start
+```
+
+### iOS Simulator
+
+Prerequisites: Xcode with an installed simulator runtime, Rust targets, and
+Tauri CLI v2.
+
+```bash
+cargo install tauri-cli --version 2.13.0 --locked
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+cargo tauri ios init          # once, after cloning (generated project is ignored)
+cargo tauri ios dev           # starts the Rust server and opens the simulator
+```
+
+Tauri starts `npm run build:frontend` and the server on `0.0.0.0:5173`, then
+replaces the localhost dev URL with your Mac's LAN address. If the dev server
+is already running, stop it first.
+
+### Android Emulator
+
+Prerequisites: JDK 17+, Android Studio, Android SDK platform/build-tools, NDK,
+`ANDROID_HOME`, `NDK_HOME`, the Android Rust targets, and Tauri CLI v2.
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi \
+  i686-linux-android x86_64-linux-android
+cargo tauri android init      # once, after the SDK/NDK are configured
+cargo tauri android dev
+```
+
+Android debug builds allow cleartext HTTP for the local dev server. Release
+builds require an HTTPS MARKT server.
+
+### Packaged builds
+
+Packaged Tauri apps load the UI from the app bundle, so `/api/*` is not the
+MARKT server. Bake the reachable backend origin in at build time:
+
+```bash
+MARKT_API_BASE_URL=https://markt.example.com cargo tauri ios build
+MARKT_API_BASE_URL=https://markt.example.com cargo tauri android build
+MARKT_API_BASE_URL=http://127.0.0.1:5173 cargo tauri build   # desktop
+```
+
+`scripts/build-tauri-frontend.sh` builds a separate staged frontend under
+`src-tauri/dist/`; the committed `public/assets/wasm/` remains a same-origin
+web build. `/api/*` on the Rust server now returns CORS headers for
+`tauri://localhost`, `http(s)://tauri.localhost`, and localhost development
+origins, including OPTIONS preflights. SSE is not buffered or altered.
+
+### Storage and auth check
+
+The current workspace stores only `localStorage` keys (`markt.iv`,
+`markt.mine`, `markt.indColors`, optional `markt.apiBase`). There is no
+IndexedDB database, Google OAuth flow, or `HttpOnly` cookie session. Tauri
+WebViews support localStorage and IndexedDB, so the existing workspace
+persists. If account auth is added later, use a deep link and a bearer token
+(or a same-origin proxy) rather than cross-origin HttpOnly cookies.
+
+IPO GMP is intentionally not included: the repository has no IPO/GMP endpoint
+and the navigation does not show a placeholder tab.
+
 ## Structure
 
 ```text
 .
-├── public/                     # Browser app (vanilla HTML/CSS/JS)
+├── public/                     # Browser shell (HTML/CSS + vendored runtime)
 │   ├── index.html              # Live Charts
 │   ├── dashboard.html          # Markets / options / OI / news
 │   ├── favicon.svg
@@ -118,37 +192,37 @@ account. Keep it on a trusted network.
 │       ├── css/
 │       │   ├── styles.css      # Shared dashboard shell
 │       │   ├── charts.css      # Charts page and multi-pane layout
-│       │   └── trade.css       # Paper-trading dock
-│       ├── js/
-│       │   ├── charts.js       # Chart state, data, indicators, panes
-│       │   ├── trade.js        # Paper-trading dock
-│       │   └── dashboard.js    # Dashboard tabs and widgets
-│       └── vendor/
-│           └── lightweight-charts.js
+│       │   ├── trade.css       # Paper-trading dock
+│       │   └── mobile.css      # Mobile shell, bottom nav and sheets
+│       ├── js/boot.js          # WASM module loader
+│       └── vendor/lightweight-charts.js
 ├── frontend/                   # Rust/WASM browser application
 │   ├── Cargo.toml
+│   ├── build.rs                # Bakes MARKT_API_BASE_URL for Tauri builds
 │   └── src/
 │       ├── lib.rs              # WASM entry point
+│       ├── config.rs           # API/stream URL resolver + haptics hook
 │       ├── charts.rs           # Charts page, panes, indicators, quotes
-│       ├── trade.rs            # Paper-trading dock
+│       ├── trade.rs            # Paper-trading dock and order sheet
 │       ├── dashboard.rs        # Markets, option chain, OI, news
-│       ├── chart_api.rs        # Lightweight Charts interop
-│       ├── state.rs, util.rs
+│       ├── chart_api.rs        # Lightweight Charts interop + ResizeObserver
+│       └── state.rs, util.rs
+├── src-tauri/                  # Tauri v2 shell (desktop, iOS, Android)
+│   ├── tauri.conf.json
+│   ├── Cargo.toml
+│   ├── capabilities/
+│   └── icons/
 ├── public/assets/wasm/         # Compiled frontend (committed)
 ├── server/
 │   └── rust/                   # Rust server
 │       ├── Cargo.toml
 │       ├── Cargo.lock
 │       └── src/
-│           ├── main.rs         # Static server + API proxy + paper route
+│           ├── main.rs         # Static server + API proxy + CORS + paper route
 │           └── paper/          # Engine, SQLite store, charges, clock
 ├── data/                       # Ignored: SQLite database and logs
 ├── licenses/
 │   └── Apache-2.0.txt          # Lightweight Charts license
-├── .agents/orchestra/ACTIVE.md # Empty claim ledger for parallel agents
-├── AGENTS.md
-├── ORCHESTRA.md
-├── CLAUDE.md
 ├── start.sh
 ├── package.json
 └── README.md
@@ -162,6 +236,7 @@ account. Keep it on a trusted network.
 | `HOST` | `127.0.0.1` | Bind address; use `0.0.0.0` for LAN |
 | `MARKT_UPSTREAM` | `https://marketseasy.in` | Upstream API origin |
 | `MARKT_DATA_DIR` | `<repo>/data` | SQLite and runtime data directory |
+| `MARKT_API_BASE_URL` | unset | Build-time backend origin for packaged Tauri builds; web falls back to same-origin relative paths |
 
 ## Scripts
 
@@ -169,7 +244,9 @@ account. Keep it on a trusted network.
 npm start             # Rust server (static + proxy + paper trading)
 npm test              # Rust unit tests
 npm run check         # cargo check for server and WASM frontend
+npm run check:tauri   # cargo check for the Tauri shell
 npm run build:frontend # rebuild public/assets/wasm/
+npm run build:tauri-frontend # stage a Tauri frontend (requires MARKT_API_BASE_URL)
 ./start.sh            # Build/start in the background, open Firefox
 ./start.sh status
 ./start.sh stop

@@ -17,6 +17,14 @@
     "build": "scripts/rust.sh build --release --manifest-path server/rust/Cargo.toml && scripts/build-frontend.sh",
     "build:frontend": "scripts/build-frontend.sh",
     "test": "scripts/rust.sh test --release --manifest-path server/rust/Cargo.toml",
-    "check": "scripts/rust.sh check --manifest-path server/rust/Cargo.toml && scripts/rust.sh check --manifest-path frontend/Cargo.toml --target wasm32-unknown-unknown"
+    "check": "scripts/rust.sh check --manifest-path server/rust/Cargo.toml && scripts/rust.sh check --manifest-path frontend/Cargo.toml --target wasm32-unknown-unknown",
+    "build:tauri-frontend": "scripts/build-tauri-frontend.sh",
+    "tauri": "cargo tauri",
+    "tauri:dev": "cargo tauri dev",
+    "tauri:ios:dev": "cargo tauri ios dev",
+    "tauri:android:dev": "cargo tauri android dev",
+    "tauri:ios:build": "cargo tauri ios build",
+    "tauri:android:build": "cargo tauri android build",
+    "check:tauri": "cargo check --manifest-path src-tauri/Cargo.toml"
   }
 }

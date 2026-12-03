@@ -293,13 +293,14 @@ pub fn storage_set(key: &str, value: &str) {
 }
 
 pub async fn fetch_json(url: &str) -> Result<serde_json::Value, String> {
-    let response = gloo_net::http::Request::get(url)
+    let resolved = crate::config::api_url(url);
+    let response = gloo_net::http::Request::get(&resolved)
         .header("accept", "application/json")
         .send()
         .await
         .map_err(|error| error.to_string())?;
     if !response.ok() {
-        return Err(format!("{} {}", response.status(), url));
+        return Err(format!("{} {}", response.status(), resolved));
     }
     response
         .json::<serde_json::Value>()

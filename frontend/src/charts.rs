@@ -17,7 +17,7 @@ const UNIT_SECONDS: [(char, i64); 6] = [
     ('s', 1), ('m', 60), ('h', 3600), ('D', 86400), ('W', 604800), ('M', 2592000),
 ];
 const NATIVE_IV: [&str; 16] = ["1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h", "1D", "1W", "1M", "3M"];
-const TF_PRESETS: [&str; 5] = ["1s", "5s", "1m", "5m", "15m"];
+const TF_PRESETS: [&str; 7] = ["1s", "5s", "1m", "5m", "15m", "1h", "1D"];
 const BASE_IVS: [&str; 12] = ["45m", "30m", "15m", "10m", "5m", "3m", "2m", "1m", "4h", "3h", "2h", "1h"];
 const SESSION_ANCHOR: i64 = 13500;
 const TICK_KEEP: i64 = 6 * 3600;
@@ -260,6 +260,17 @@ pub fn init() {
     bind_keyboard(&app);
     bind_watch_list(&app);
     crate::trade::init(&app);
+    bind_mobile_shell(&app);
+    sync_mobile_tools(&app);
+    if window()
+        .location()
+        .search()
+        .unwrap_or_default()
+        .contains("watch=1")
+    {
+        let app_open = app.clone();
+        set_timeout(80, move || open_watch_sheet(&app_open));
+    }
 
     build_ticker();
     connect_live(&app);
@@ -451,10 +462,14 @@ fn set_sse(app: &Rc<RefCell<App>>, mode: &str) {
             "offline"
         },
     );
+    if let Some(dot) = by_id("mSseDot") {
+        let _ = dot.class_list().toggle_with_force("live", mode == "live");
+    }
 }
 
 fn connect_live(app: &Rc<RefCell<App>>) {
-    let Ok(source) = web_sys::EventSource::new("/api/live") else {
+    let live_url = crate::config::api_url("/api/live");
+    let Ok(source) = web_sys::EventSource::new(&live_url) else {
         set_sse(app, "offline");
         return;
     };
@@ -605,6 +620,30 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     apply_time_scale(app, &chart);
     let index = app.borrow().panes.len();
 
+    // LWC's autoSize only works while the parent has a real height. An explicit
+    // observer keeps portrait/landscape rotation, iOS dynamic toolbars, and the
+    // mobile drawer transitions in sync with the actual pane box.
+    let resize_chart = chart.clone();
+    let resize_el = element.clone();
+    let resize_cb = Closure::wrap(Box::new(move |_entries: js_sys::Array, _observer: JsValue| {
+        let width = resize_el.client_width() as f64;
+        let height = resize_el.client_height() as f64;
+        api::resize_chart(&resize_chart, width, height);
+    }) as Box<dyn FnMut(js_sys::Array, JsValue)>);
+    let resize = web_sys::ResizeObserver::new(resize_cb.as_ref().unchecked_ref()).ok();
+    if let Some(observer) = resize.as_ref() {
+        observer.observe(&element);
+    }
+    let initial_chart = chart.clone();
+    let initial_el = element.clone();
+    request_animation_frame(move || {
+        api::resize_chart(
+            &initial_chart,
+            initial_el.client_width() as f64,
+            initial_el.client_height() as f64,
+        );
+    });
+
     let app_cross = app.clone();
     let cross = Closure::wrap(Box::new(move |param: JsValue| {
         on_crosshair(app_cross.clone(), index, param);
@@ -645,6 +684,8 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
         _crosshair: Some(cross),
         _click: Some(click),
         _range: Some(range),
+        _resize: resize,
+        _resize_cb: Some(resize_cb),
     };
     let chart_type = app.borrow().chart_type.clone();
     add_main_series_to_pane(&mut pane, &chart_type);
@@ -709,6 +750,7 @@ fn set_layout(app: &Rc<RefCell<App>>, n: usize) {
     if !matches!(n, 1 | 2 | 4 | 6 | 8) {
         return;
     }
+    let n = if crate::config::is_mobile_viewport() && n > 2 { 2 } else { n };
     app.borrow_mut().layout = n;
     if let Some(grid) = qs("#chartsGrid") {
         let _ = grid.set_class_name(&format!("charts-grid layout-{n}"));
@@ -774,6 +816,7 @@ fn set_layout(app: &Rc<RefCell<App>>, n: usize) {
             == Some(n);
         toggle_el_class(&button, "on", on);
     }
+    sync_mobile_tools(app);
 }
 
 fn set_active(app: &Rc<RefCell<App>>, index: usize) {
@@ -809,6 +852,8 @@ fn set_active(app: &Rc<RefCell<App>>, index: usize) {
         set_text("#qbPrice", "—");
         set_text("#qbChg", "");
         set_text("#qbRange", "");
+        set_text("#mPrice", "—");
+        set_text("#mChg", "");
     }
     paint_pane_head(app, index);
 
@@ -850,11 +895,21 @@ fn paint_pane_head(app: &Rc<RefCell<App>>, index: usize) {
             let _ = el.set_class_name(&format!("pc {}", cls(Some(quote.change_pct))));
         }
     } else {
+        let fallback = pane.bars.last().map(|bar| bar.close);
         if let Some(el) = head.query_selector(".pp").ok().flatten() {
-            el.set_text_content(Some("—"));
+            el.set_text_content(Some(&fallback.map(|price| nf(Some(price), pane.symbol.price_precision)).unwrap_or_else(|| "—".into())));
+            let _ = el.set_class_name("pp flat");
         }
         if let Some(el) = head.query_selector(".pc").ok().flatten() {
             el.set_text_content(Some(""));
+        }
+        if index == state.active {
+            if let Some(price) = fallback {
+                if let Some(el) = by_id("mPrice") {
+                    el.set_text_content(Some(&nf(Some(price), pane.symbol.price_precision)));
+                    let _ = el.set_class_name("m-price flat");
+                }
+            }
         }
     }
     if pane.hover_bar.is_none() {
@@ -1629,6 +1684,19 @@ fn apply_quote(app: &Rc<RefCell<App>>, quote: Quote) {
         el.set_text_content(Some(&nf(Some(quote.price), symbol.price_precision)));
         let _ = el.set_class_name(&format!("qb-price {}", cls(Some(quote.change))));
     }
+    if let Some(el) = by_id("mPrice") {
+        el.set_text_content(Some(&nf(Some(quote.price), symbol.price_precision)));
+        let _ = el.set_class_name(&format!("m-price {}", cls(Some(quote.change))));
+    }
+    set_html(
+        "#mChg",
+        &format!(
+            r#"<span class="{}">{} ({}%)</span>"#,
+            cls(Some(quote.change)),
+            signed(Some(quote.change), 2),
+            signed(Some(quote.change_pct), 2)
+        ),
+    );
     set_html(
         "#qbChg",
         &format!(
@@ -1936,6 +2004,10 @@ fn bind_watch_list(app: &Rc<RefCell<App>>) {
             .unwrap_or_else(|| Symbol::new(&id, id.split('|').last().unwrap_or(&id), "", ""));
         let active = app_click.borrow().active;
         set_pane_symbol(&app_click, active, meta);
+        if crate::config::is_mobile_viewport() {
+            set_body_class("watch-open", false);
+            refresh_sheet_state();
+        }
     });
 }
 
@@ -1991,6 +2063,25 @@ fn float_menu(menu_selector: &str, anchor_selector: &str, min_width: f64) {
     let rect = anchor.get_bounding_client_rect();
     if let Some(menu) = menu.dyn_into::<HtmlElement>().ok() {
         set_el_style(&menu, "position", "fixed");
+        if crate::config::is_mobile_viewport() {
+            set_el_style(&menu, "left", "12px");
+            set_el_style(&menu, "right", "12px");
+            set_el_style(&menu, "min-width", "0");
+            set_el_style(&menu, "width", "auto");
+            set_el_style(&menu, "z-index", "150");
+            if menu_selector == "#symDrop" {
+                set_el_style(&menu, "top", &format!("{}px", rect.bottom() + 6.0));
+                set_el_style(&menu, "bottom", "auto");
+            } else {
+                set_el_style(&menu, "top", "auto");
+                set_el_style(
+                    &menu,
+                    "bottom",
+                    "calc(var(--nav-h) + var(--safe-bottom) + 8px)",
+                );
+            }
+            return;
+        }
         let viewport = window()
             .inner_width()
             .ok()
@@ -2215,6 +2306,7 @@ fn set_tool(app: &Rc<RefCell<App>>, tool: &str) {
         }
         _ => {}
     }
+    sync_mobile_tools(app);
 }
 
 fn init_menus(app: &Rc<RefCell<App>>) {
@@ -2298,6 +2390,7 @@ fn init_menus(app: &Rc<RefCell<App>>) {
             for index in 0..count {
                 paint_indicators(&app, index);
             }
+            sync_mobile_tools(&app);
             if let Some(button) = button_el.dyn_ref::<HtmlElement>() {
                 let _ = button.blur();
             }
@@ -2361,8 +2454,10 @@ fn init_menus(app: &Rc<RefCell<App>>) {
         if !crate::util::closest(&target, "#layoutMenu, #layoutBtn") {
             hide("#layoutMenu");
         }
-        if !crate::util::closest(&target, "#ivMenu, #ivBtn") {
+        if !crate::util::closest(&target, "#ivMenu, #ivBtn, #mIvBtn") {
             hide("#ivMenu");
+            set_body_class("iv-open", false);
+            refresh_sheet_state();
         }
     });
     if let Some(button) = by_id("typeBtn") {
@@ -2400,10 +2495,11 @@ fn set_type(app: &Rc<RefCell<App>>, kind: &str) {
         }
         paint_data(app, index);
     }
+    sync_mobile_tools(app);
 }
 
 fn bind_timeframes(app: &Rc<RefCell<App>>) {
-    for button in qsa("#tf button") {
+    for button in qsa("#tf button, #mTf button[data-iv]") {
         let Some(iv) = dataset(&button, "iv") else { continue };
         let app = app.clone();
         on_click(&button, move |_event| set_iv(&app, &iv, false));
@@ -2445,11 +2541,15 @@ fn bind_timeframes(app: &Rc<RefCell<App>>) {
 fn paint_iv_buttons(app: &Rc<RefCell<App>>) {
     let state = app.borrow();
     let preset = TF_PRESETS.contains(&state.iv.as_str());
-    for item in qsa("#tf button") {
+    for item in qsa("#tf button, #mTf button[data-iv]") {
         toggle_el_class(&item, "on", dataset(&item, "iv").as_deref() == Some(state.iv.as_str()));
     }
     if let Some(button) = by_id("ivBtn") {
         let _ = button.class_list().toggle_with_force("on", !preset);
+    }
+    if let Some(button) = by_id("mIvBtn") {
+        let _ = button.class_list().toggle_with_force("on", !preset);
+        button.set_title(if preset { "Custom interval" } else { &state.iv });
     }
     set_text("#ivLabel", if preset { "Custom" } else { &state.iv });
     for item in qsa("#ivQuick button") {
@@ -2500,16 +2600,22 @@ fn set_iv(app: &Rc<RefCell<App>>, iv: &str, from_menu: bool) {
     }
     if from_menu {
         hide("#ivMenu");
+        set_body_class("iv-open", false);
+        refresh_sheet_state();
     }
 }
 
+fn range_of(el: &Element) -> Option<String> {
+    dataset(el, "r").or_else(|| dataset(el, "mrange"))
+}
+
 fn bind_ranges(app: &Rc<RefCell<App>>) {
-    for button in qsa("#ranges button") {
-        let Some(range) = dataset(&button, "r") else { continue };
+    for button in qsa("#ranges button, #mRanges button") {
+        let Some(range) = range_of(&button) else { continue };
         let app = app.clone();
         on_click(&button, move |_event| {
-            for item in qsa("#ranges button") {
-                toggle_el_class(&item, "on", dataset(&item, "r").as_deref() == Some(range.as_str()));
+            for item in qsa("#ranges button, #mRanges button") {
+                toggle_el_class(&item, "on", range_of(&item).as_deref() == Some(range.as_str()));
             }
             app.borrow_mut().range = range.clone();
             let count = app.borrow().panes.len();
@@ -2638,9 +2744,233 @@ fn bind_star_screenshot_fullscreen(app: &Rc<RefCell<App>>) {
     }
 }
 
+pub(crate) fn refresh_sheet_state() {
+    let Some(body) = document().body() else { return };
+    let classes = body.class_list();
+    let open = classes.contains("tools-open")
+        || classes.contains("watch-open")
+        || classes.contains("trade-open")
+        || classes.contains("iv-open");
+    let _ = classes.toggle_with_force("sheet-open", open);
+}
+
+fn set_body_class(name: &str, on: bool) {
+    if let Some(body) = document().body() {
+        let _ = body.class_list().toggle_with_force(name, on);
+    }
+}
+
+fn close_chart_sheets(app: &Rc<RefCell<App>>) {
+    set_body_class("tools-open", false);
+    set_body_class("watch-open", false);
+    set_body_class("iv-open", false);
+    hide("#typeMenu");
+    hide("#indMenu");
+    hide("#layoutMenu");
+    hide("#ivMenu");
+    hide("#symDrop");
+    if let Some(body) = document().body() {
+        if body.class_list().contains("trade-open") {
+            crate::trade::close_dock(app);
+        }
+    }
+    refresh_sheet_state();
+}
+
+fn open_tools_sheet() {
+    hide("#ivMenu");
+    set_body_class("watch-open", false);
+    set_body_class("iv-open", false);
+    set_body_class("tools-open", true);
+    refresh_sheet_state();
+}
+
+fn open_watch_sheet(app: &Rc<RefCell<App>>) {
+    hide("#ivMenu");
+    set_body_class("tools-open", false);
+    set_body_class("iv-open", false);
+    set_body_class("watch-open", true);
+    refresh_sheet_state();
+    load_watch(app.clone());
+}
+
+fn open_iv_sheet(app: &Rc<RefCell<App>>) {
+    let _ = app;
+    hide("#typeMenu");
+    hide("#indMenu");
+    hide("#layoutMenu");
+    set_body_class("tools-open", false);
+    set_body_class("watch-open", false);
+    float_menu("#ivMenu", "#mIvBtn", 236.0);
+    show("#ivMenu");
+    set_body_class("iv-open", true);
+    refresh_sheet_state();
+    focus_input("#ivN");
+}
+
+fn sync_mobile_tools(app: &Rc<RefCell<App>>) {
+    let state = app.borrow();
+    for button in qsa("#mTypes button") {
+        toggle_el_class(&button, "on", dataset(&button, "mtype").as_deref() == Some(state.chart_type.as_str()));
+    }
+    for button in qsa("#mInds button") {
+        let on = dataset(&button, "mind")
+            .map(|value| state.indicators.contains(&value))
+            .unwrap_or(false);
+        toggle_el_class(&button, "on", on);
+    }
+    for button in qsa("#mLayouts button") {
+        let on = dataset(&button, "mlayout")
+            .and_then(|value| value.parse::<usize>().ok())
+            .map(|value| value == state.layout)
+            .unwrap_or(false);
+        toggle_el_class(&button, "on", on);
+    }
+    for button in qsa("#mTools button") {
+        toggle_el_class(&button, "on", dataset(&button, "tool").as_deref() == Some(state.tool.as_str()));
+    }
+    for button in qsa("#mRanges button") {
+        toggle_el_class(&button, "on", dataset(&button, "mrange").as_deref() == Some(state.range.as_str()));
+    }
+    let starred = state
+        .panes
+        .get(state.active)
+        .map(|pane| state.mine.iter().any(|item| item.id == pane.symbol.id))
+        .unwrap_or(false);
+    set_text("#mStarBtn", if starred { "★ In my list" } else { "☆ My list" });
+}
+
+fn bind_mobile_shell(app: &Rc<RefCell<App>>) {
+    if let Some(button) = by_id("mMenuBtn") {
+        on_click(&button, move |_event| open_tools_sheet());
+    }
+    if let Some(button) = by_id("mIvBtn") {
+        let app = app.clone();
+        on_click(&button, move |_event| open_iv_sheet(&app));
+    }
+    if let Some(backdrop) = by_id("sheetBackdrop") {
+        let app = app.clone();
+        on_click(&backdrop, move |_event| close_chart_sheets(&app));
+    }
+    for button in qsa("[data-close-sheet]") {
+        let app = app.clone();
+        on_click(&button, move |_event| close_chart_sheets(&app));
+    }
+    for link in qsa(".bottom-nav a[data-action]") {
+        let Some(action) = dataset(&link, "action") else { continue };
+        let app = app.clone();
+        on_click(&link, move |event| {
+            event.prevent_default();
+            match action.as_str() {
+                "watch" => open_watch_sheet(&app),
+                "paper" => crate::trade::open_book(&app, "positions"),
+                _ => {}
+            }
+        });
+    }
+    for button in qsa("#mTypes button") {
+        let Some(kind) = dataset(&button, "mtype") else { continue };
+        let app = app.clone();
+        on_click(&button, move |_event| set_type(&app, &kind));
+    }
+    for button in qsa("#mInds button") {
+        let Some(value) = dataset(&button, "mind") else { continue };
+        let app = app.clone();
+        on_click(&button, move |_event| {
+            let on = {
+                let mut state = app.borrow_mut();
+                let on = !state.indicators.contains(&value);
+                if on {
+                    state.indicators.insert(value.clone());
+                } else {
+                    state.indicators.remove(&value);
+                }
+                on
+            };
+            if on {
+                crate::config::haptic("light");
+            }
+            let count = app.borrow().panes.len();
+            for index in 0..count {
+                paint_indicators(&app, index);
+            }
+            sync_mobile_tools(&app);
+        });
+    }
+    for button in qsa("#mLayouts button") {
+        let Some(n) = dataset(&button, "mlayout").and_then(|value| value.parse::<usize>().ok()) else { continue };
+        let app = app.clone();
+        on_click(&button, move |_event| set_layout(&app, n));
+    }
+    for button in qsa("#mTools button") {
+        let Some(tool) = dataset(&button, "tool") else { continue };
+        let app = app.clone();
+        on_click(&button, move |_event| set_tool(&app, &tool));
+    }
+    if let Some(button) = by_id("mStarBtn") {
+        let app = app.clone();
+        on_click(&button, move |_event| {
+            close_chart_sheets(&app);
+            if let Some(original) = by_id("starBtn") {
+                let _ = original.click();
+            }
+            sync_mobile_tools(&app);
+        });
+    }
+    if let Some(button) = by_id("mShotBtn") {
+        let app = app.clone();
+        on_click(&button, move |_event| {
+            close_chart_sheets(&app);
+            if let Some(original) = by_id("shotBtn") {
+                let _ = original.click();
+            }
+        });
+    }
+    if let Some(button) = by_id("mFsBtn") {
+        let app = app.clone();
+        on_click(&button, move |_event| {
+            close_chart_sheets(&app);
+            set_body_class("chart-full", true);
+        });
+    }
+    if let Some(button) = by_id("mFsExit") {
+        on_click(&button, move |_event| set_body_class("chart-full", false));
+    }
+    if let Some(button) = by_id("mBuyBtn") {
+        let app = app.clone();
+        on_click(&button, move |_event| {
+            close_chart_sheets(&app);
+            crate::trade::open_order(&app, "BUY");
+        });
+    }
+    if let Some(button) = by_id("mSellBtn") {
+        let app = app.clone();
+        on_click(&button, move |_event| {
+            close_chart_sheets(&app);
+            crate::trade::open_order(&app, "SELL");
+        });
+    }
+
+    let resize_app = app.clone();
+    on(&window(), "resize", move |_event: web_sys::Event| {
+        if crate::config::is_mobile_viewport() {
+            let layout = resize_app.borrow().layout;
+            if layout > 2 {
+                set_layout(&resize_app, 2);
+            }
+        }
+        sync_mobile_tools(&resize_app);
+    });
+}
+
 fn bind_keyboard(app: &Rc<RefCell<App>>) {
     let app = app.clone();
     on_window_keydown(move |event| {
+        if event.key() == "Escape" {
+            close_chart_sheets(&app);
+            set_body_class("chart-full", false);
+            return;
+        }
         if input_focused() {
             return;
         }

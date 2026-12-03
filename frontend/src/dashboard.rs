@@ -251,17 +251,18 @@ fn paint_indices(state: &Rc<RefCell<Dash>>) {
         let label = labels.iter().find(|(id, _)| id == key).map(|(_, label)| *label).unwrap_or(&quote.id);
         let range = quote.high - quote.low;
         let pos = if range > 0.0 { (quote.price - quote.low) / range * 100.0 } else { 50.0 }.max(2.0).min(98.0);
+        let range_precision = if quote.price.abs() < 1000.0 { 2 } else { 0 };
         html.push_str(&format!(
-            r#"<div class="card big-index"><div class="top"><div><div class="k">{}</div><div class="v">{}</div></div><div class="sym mono">{}</div></div><div class="d {}">{} ({}%)</div><div class="d" style="display:flex;justify-content:space-between;color:var(--dim2);font-size:11.5px;margin-top:6px"><span>L {}</span><span>H {}</span><span>PC {}</span></div><div class="bar" style="width:{}%"></div></div>"#,
+            r#"<div class="card big-index"><div class="top"><div><div class="k">{}</div><div class="v">{}</div></div><div class="sym mono">{}</div></div><div class="d {}">{} ({}%)</div><div class="d idx-range"><span>L {}</span><span>H {}</span><span>PC {}</span></div><div class="bar" style="width:{}%"></div></div>"#,
             esc(label),
             nf(Some(quote.price), 2),
             esc(key),
             cls(Some(quote.change)),
             signed(Some(quote.change), 2),
             signed(Some(quote.change_pct), 2),
-            nf(Some(quote.low), 2),
-            nf(Some(quote.high), 2),
-            nf(Some(quote.prev_close), 2),
+            nf(Some(quote.low), range_precision),
+            nf(Some(quote.high), range_precision),
+            nf(Some(quote.prev_close), range_precision),
             pos
         ));
     }
@@ -273,7 +274,8 @@ fn paint_indices(state: &Rc<RefCell<Dash>>) {
 }
 
 fn connect_live(state: &Rc<RefCell<Dash>>) {
-    let Ok(source) = web_sys::EventSource::new("/api/live") else { return };
+    let live_url = crate::config::api_url("/api/live");
+    let Ok(source) = web_sys::EventSource::new(&live_url) else { return };
     {
         let state = state.clone();
         on(&source, "open", move |_event: web_sys::Event| {
@@ -394,7 +396,7 @@ fn load_movers(state: Rc<RefCell<Dash>>) {
             let change = row.get("pChange").and_then(Value::as_f64).unwrap_or(0.0);
             let volume = row.get("volume").and_then(Value::as_f64).unwrap_or(0.0);
             html.push_str(&format!(
-                r##"<tr><td><a href="#/option-chain" data-sym="{}" class="sym-link mono" style="color:var(--acc2)">{}</a></td><td title="{}">{}</td><td>{}</td><td class="{}">{}%</td><td style="color:var(--dim)">{}</td></tr>"##,
+                r##"<tr><td data-label="Symbol"><a href="#/option-chain" data-sym="{}" class="sym-link mono" style="color:var(--acc2)">{}</a></td><td data-label="Company" title="{}">{}</td><td data-label="LTP">{}</td><td data-label="Change" class="{}">{}%</td><td data-label="Volume" style="color:var(--dim)">{}</td></tr>"##,
                 esc(symbol),
                 esc(symbol),
                 esc(name),
@@ -464,7 +466,8 @@ fn load_chain(state: Rc<RefCell<Dash>>, quiet: bool) {
     let query = chain_query(&state.borrow());
     spawn_local(async move {
         let started = Date::now();
-        let Ok(response) = gloo_net::http::Request::get(&format!("/api/option-chain?{query}"))
+        let chain_url = crate::config::api_url(&format!("/api/option-chain?{query}"));
+        let Ok(response) = gloo_net::http::Request::get(&chain_url)
             .header("accept", "application/json")
             .send()
             .await
@@ -616,6 +619,7 @@ fn render_chain(state: &Rc<RefCell<Dash>>) {
     set_html("#chain-kpis", &kpis);
 
     let mut rows_html = String::new();
+    let mut mobile_html = String::new();
     for strike in &strikes {
         let strike_price = strike.get("strikePrice").and_then(Value::as_f64).unwrap_or(0.0);
         let is_atm = strike.get("isATM").and_then(Value::as_bool).unwrap_or(false);
@@ -663,8 +667,47 @@ fn render_chain(state: &Rc<RefCell<Dash>>) {
             oi_change(put),
             cell("pe", put, "oi", true)
         ));
+
+        let mobile_side = |label: &str, side: &str, data: Option<&Value>| -> String {
+            let ltp = data
+                .and_then(|value| value.get("ltp"))
+                .and_then(Value::as_f64);
+            let oi = data
+                .and_then(|value| value.get("oi"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let oi_change = data
+                .and_then(|value| value.get("oiChange"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let volume = data
+                .and_then(|value| value.get("volume"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let iv = data.and_then(|value| value.get("iv")).and_then(Value::as_f64);
+            format!(
+                r#"<div class="cm-side {}"><div class="cm-side-head">{label} <span>{}</span></div><div class="cm-ltp">{}</div><div class="cm-metrics"><div><span>OI</span><b>{}</b></div><div><span>Chg</span><b class="{}">{}</b></div><div><span>Vol</span><b>{}</b></div><div><span>IV</span><b>{}</b></div></div></div>"#,
+                side,
+                if side == "ce" { "CE" } else { "PE" },
+                nf(ltp, 2),
+                compact(oi),
+                cls(Some(oi_change)),
+                signed_compact(oi_change),
+                compact(volume),
+                nf(iv, 2)
+            )
+        };
+        mobile_html.push_str(&format!(
+            r#"<div class="chain-mcard {}"><div class="cm-strike"><span>Strike</span><b>{}</b>{}</div><div class="cm-sides">{}{}</div></div>"#,
+            if is_atm { "atm" } else { "" },
+            inr(strike_price),
+            if is_atm { r#"<span class="cm-atm">ATM</span>"# } else { "" },
+            mobile_side("Calls", "ce", call),
+            mobile_side("Puts", "pe", put)
+        ));
     }
     set_html("#chain-body", &rows_html);
+    set_html("#chain-mobile", &mobile_html);
 
     let meta = dash.chain_meta.clone().unwrap_or_default();
     set_html(

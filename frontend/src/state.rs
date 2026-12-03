@@ -125,6 +125,8 @@ pub struct Pane {
     pub _crosshair: Option<Closure<dyn FnMut(JsValue)>>,
     pub _click: Option<Closure<dyn FnMut(JsValue)>>,
     pub _range: Option<Closure<dyn FnMut(JsValue)>>,
+    pub _resize: Option<web_sys::ResizeObserver>,
+    pub _resize_cb: Option<Closure<dyn FnMut(js_sys::Array, JsValue)>>,
 }
 
 pub struct App {

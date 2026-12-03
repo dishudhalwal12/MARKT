@@ -63,7 +63,9 @@ grouping, and position accounting.
 ## Notes
 
 - The paper engine is a simulator. It never places a real order.
-- The proxy follows upstream responses; it does not add CORS headers.
+- The proxy follows upstream responses and preserves SSE. `/api/*` adds CORS
+  headers for Tauri and localhost origins so the packaged mobile webview can
+  call a remote MARKT server without breaking streaming.
 - On macOS, outbound firewalls such as LuLu can block a newly built unsigned
   binary. Allow `server/rust/target/release/markt-server` (or disable the
   block for this app) if the UI loads but live data/paper quotes do not.

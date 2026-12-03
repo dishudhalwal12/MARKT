@@ -2,11 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>MARKT — dashboard</title>
 <meta name="description" content="MARKT — live index quotes and NSE option chain.">
 <link rel="icon" href="/favicon.svg">
 <link rel="stylesheet" href="/assets/css/styles.css">
+<link rel="stylesheet" href="/assets/css/mobile.css">
 </head>
 <body>
 
@@ -102,6 +106,7 @@
           <tbody id="chain-body"></tbody>
         </table>
       </div>
+      <div class="chain-mobile" id="chain-mobile"></div>
       <div class="chain-foot" id="chain-foot"></div>
     </div>
   </div>
@@ -144,9 +149,25 @@
   </div>
 </footer>
 
-<script type="module">
-  import init, { start } from '/assets/wasm/markt_frontend.js';
-  init().then(start);
-</script>
+<nav class="bottom-nav" aria-label="Primary navigation">
+  <a href="/" data-nav="charts">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V9M9 19V5M14 19v-7M19 19V8"/></svg>
+    <span>Charts</span>
+  </a>
+  <a href="/dashboard.html#/" class="on" data-nav="markets" aria-current="page">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+    <span>Markets</span>
+  </a>
+  <a href="/?watch=1" data-nav="watch">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 9.7l5.4-.8z"/></svg>
+    <span>Watchlist</span>
+  </a>
+  <a href="/?trade=1" data-nav="paper">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4v16M18 4v16"/><path d="M3 8h6M15 8h6M3 16h6M15 16h6"/></svg>
+    <span>Paper</span>
+  </a>
+</nav>
+
+<script type="module" src="/assets/js/boot.js"></script>
 </body>
 </html>

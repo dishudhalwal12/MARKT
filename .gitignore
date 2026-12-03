@@ -40,3 +40,8 @@ Thumbs.db
 /ORCHESTRA.md
 /.editorconfig
 /.nvmrc
+
+# Tauri build output, generated mobile projects and staged frontend
+/src-tauri/target/
+/src-tauri/gen/
+/src-tauri/dist/

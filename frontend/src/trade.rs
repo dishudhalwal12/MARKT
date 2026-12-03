@@ -63,23 +63,62 @@ fn toast(message: &str, kind: &str) {
 
 fn open_dock(app: &Rc<RefCell<App>>, tab: &str) {
     app.borrow_mut().paper_open = true;
+    for name in ["tools-open", "watch-open", "iv-open", "order-mode"] {
+        if let Some(body) = document().body() {
+            let _ = body.class_list().remove_1(name);
+        }
+    }
+    if let Some(body) = document().body() {
+        let _ = body.class_list().add_1("trade-open");
+    }
     show("#tradeDock");
     set_tab(app, tab);
     sync_ticket(app, true);
     render_all(app);
+    crate::charts::refresh_sheet_state();
     if app.borrow().paper.is_none() {
         refresh(app.clone());
     }
     connect(app);
 }
 
-fn close_dock(app: &Rc<RefCell<App>>) {
+pub(crate) fn open_book(app: &Rc<RefCell<App>>, tab: &str) {
+    open_dock(app, tab);
+}
+
+pub(crate) fn open_order(app: &Rc<RefCell<App>>, side: &str) {
+    app.borrow_mut().ticket_side = side.into();
+    open_dock(app, "positions");
+    if crate::config::is_mobile_viewport() {
+        if let Some(body) = document().body() {
+            let _ = body.class_list().add_1("order-mode");
+        }
+    }
+    sync_ticket(app, true);
+    render_ticket(app);
+    crate::config::haptic("light");
+    focus_input("#tkQty");
+}
+
+pub(crate) fn close_dock(app: &Rc<RefCell<App>>) {
     app.borrow_mut().paper_open = false;
-    hide("#tradeDock");
+    if let Some(body) = document().body() {
+        let _ = body.class_list().remove_1("trade-open");
+        let _ = body.class_list().remove_1("order-mode");
+    }
+    crate::charts::refresh_sheet_state();
+    if crate::config::is_mobile_viewport() {
+        set_timeout(330, move || hide("#tradeDock"));
+    } else {
+        hide("#tradeDock");
+    }
 }
 
 fn set_tab(app: &Rc<RefCell<App>>, tab: &str) {
     app.borrow_mut().paper_tab = tab.into();
+    if let Some(body) = document().body() {
+        let _ = body.class_list().remove_1("order-mode");
+    }
     for button in qsa("#tdTabs button") {
         let on = dataset(&button, "tab").as_deref() == Some(tab);
         toggle_el_class(&button, "on", on);
@@ -103,7 +142,8 @@ fn api_request(url: &str, method: &str, body: Option<&Value>) -> js_sys::Promise
 }
 
 async fn api(url: &str, method: &str, body: Option<&Value>) -> Value {
-    let promise = api_request(url, method, body);
+    let resolved = crate::config::api_url(url);
+    let promise = api_request(&resolved, method, body);
     let response = match wasm_bindgen_futures::JsFuture::from(promise).await {
         Ok(response) => response,
         Err(_) => return json!({"error": "network", "message": "Network request failed"}),
@@ -241,7 +281,7 @@ fn positions_html(state: &App) -> String {
         return r#"<div class="empty">No open intraday positions. MIS orders are squared at 15:15 IST.</div>"#.into();
     }
     let mut html = String::from(
-        r#"<table class="ttable"><thead><tr><th>Symbol</th><th class="num">Qty</th><th class="num">Avg</th><th class="num">LTP</th><th class="num">P&amp;L</th><th class="num">Margin</th><th class="act"></th></tr></thead><tbody>"#,
+        r#"<table class="ttable positions"><thead><tr><th>Symbol</th><th class="num">Qty</th><th class="num">Avg</th><th class="num">LTP</th><th class="num">P&amp;L</th><th class="num">Margin</th><th class="act"></th></tr></thead><tbody>"#,
     );
     for row in rows {
         let symbol_id = row.get("symbol_id").and_then(Value::as_str).unwrap_or("");
@@ -256,7 +296,7 @@ fn positions_html(state: &App) -> String {
         let unrealized = row.get("unrealized").and_then(Value::as_f64);
         let margin = row.get("margin").and_then(Value::as_f64);
         html.push_str(&format!(
-            r#"<tr><td><div class="tk">{}</div><div class="sub">MIS · {}</div></td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num {}">{}</td><td class="num">{}</td><td class="act"><button data-close="{}">Close</button></td></tr>"#,
+            r#"<tr><td data-label="Symbol"><div class="tk">{}</div><div class="sub">MIS · {}</div></td><td data-label="Qty" class="num">{}</td><td data-label="Avg" class="num">{}</td><td data-label="LTP" class="num">{}</td><td data-label="P&amp;L" class="num {}">{}</td><td data-label="Margin" class="num">{}</td><td class="act"><button data-close="{}">Close</button></td></tr>"#,
             esc(ticker),
             esc(exchange),
             qty,
@@ -285,7 +325,7 @@ fn orders_html(state: &App) -> String {
         return r#"<div class="empty">No orders today.</div>"#.into();
     }
     let mut html = String::from(
-        r#"<table class="ttable"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Type</th><th class="num">Qty</th><th class="num">Price</th><th>Status</th><th class="act"></th></tr></thead><tbody>"#,
+        r#"<table class="ttable orders"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Type</th><th class="num">Qty</th><th class="num">Price</th><th>Status</th><th class="act"></th></tr></thead><tbody>"#,
     );
     for row in rows {
         let id = row.get("id").and_then(Value::as_str).unwrap_or("");
@@ -317,7 +357,7 @@ fn orders_html(state: &App) -> String {
             "—".into()
         };
         html.push_str(&format!(
-            r#"<tr><td class="sub">{}</td><td><div class="tk">{}</div><div class="sub">{}{}</div></td><td><span class="tag {}">{}</span></td><td>{}</td><td class="num">{}</td><td class="num">{}</td><td><span class="tag {}">{}</span>{}</td><td class="act">{}</td></tr>"#,
+            r#"<tr><td data-label="Time" class="sub">{}</td><td data-label="Symbol"><div class="tk">{}</div><div class="sub">{}{}</div></td><td data-label="Side"><span class="tag {}">{}</span></td><td data-label="Type">{}</td><td data-label="Qty" class="num">{}</td><td data-label="Price" class="num">{}</td><td data-label="Status"><span class="tag {}">{}</span>{}</td><td class="act">{}</td></tr>"#,
             fmt_time(ts),
             esc(ticker),
             esc(product),
@@ -350,7 +390,7 @@ fn trades_html(state: &App) -> String {
         return r#"<div class="empty">No fills today.</div>"#.into();
     }
     let mut html = String::from(
-        r#"<table class="ttable"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Charges</th><th class="num">Realized</th><th>Note</th></tr></thead><tbody>"#,
+        r#"<table class="ttable trades"><thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Charges</th><th class="num">Realized</th><th>Note</th></tr></thead><tbody>"#,
     );
     for row in rows {
         let symbol_id = row.get("symbol_id").and_then(Value::as_str).unwrap_or("");
@@ -368,7 +408,7 @@ fn trades_html(state: &App) -> String {
         let simulated = row.get("simulated").and_then(Value::as_bool).unwrap_or(false);
         let ts = row.get("ts").and_then(Value::as_i64).unwrap_or(0);
         html.push_str(&format!(
-            r#"<tr><td class="sub">{}</td><td><div class="tk">{}</div><div class="sub">{}{}</div></td><td><span class="tag {}">{}</span></td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num {}">{}</td><td class="sub">{}</td></tr>"#,
+            r#"<tr><td data-label="Time" class="sub">{}</td><td data-label="Symbol"><div class="tk">{}</div><div class="sub">{}{}</div></td><td data-label="Side"><span class="tag {}">{}</span></td><td data-label="Qty" class="num">{}</td><td data-label="Price" class="num">{}</td><td data-label="Charges" class="num">{}</td><td data-label="Realized" class="num {}">{}</td><td data-label="Note" class="sub">{}</td></tr>"#,
             fmt_time(ts),
             esc(ticker),
             esc(product),
@@ -401,7 +441,7 @@ fn holdings_html(state: &App) -> String {
         return r#"<div class="empty">No delivery holdings. CNC buys settle here.</div>"#.into();
     }
     let mut html = String::from(
-        r#"<table class="ttable"><thead><tr><th>Symbol</th><th class="num">Qty</th><th class="num">Avg</th><th class="num">LTP</th><th class="num">Value</th><th class="num">P&amp;L</th><th class="act"></th></tr></thead><tbody>"#,
+        r#"<table class="ttable holdings"><thead><tr><th>Symbol</th><th class="num">Qty</th><th class="num">Avg</th><th class="num">LTP</th><th class="num">Value</th><th class="num">P&amp;L</th><th class="act"></th></tr></thead><tbody>"#,
     );
     for row in rows {
         let symbol_id = row.get("symbol_id").and_then(Value::as_str).unwrap_or("");
@@ -416,7 +456,7 @@ fn holdings_html(state: &App) -> String {
         let value = row.get("value").and_then(Value::as_f64);
         let unrealized = row.get("unrealized").and_then(Value::as_f64);
         html.push_str(&format!(
-            r#"<tr><td><div class="tk">{}</div><div class="sub">CNC · {}</div></td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num {}">{}</td><td class="act"><button data-sell="{}">Sell</button></td></tr>"#,
+            r#"<tr><td data-label="Symbol"><div class="tk">{}</div><div class="sub">CNC · {}</div></td><td data-label="Qty" class="num">{}</td><td data-label="Avg" class="num">{}</td><td data-label="LTP" class="num">{}</td><td data-label="Value" class="num">{}</td><td data-label="P&amp;L" class="num {}">{}</td><td class="act"><button data-sell="{}">Sell</button></td></tr>"#,
             esc(ticker),
             esc(exchange),
             qty,
@@ -778,6 +818,7 @@ fn place(app: Rc<RefCell<App>>) {
         let out = api("/api/paper/orders", "POST", Some(&body)).await;
         app.borrow_mut().paper_busy = false;
         if out.get("error").is_some() {
+            crate::config::haptic("warning");
             toast(
                 out.get("message")
                     .or_else(|| out.get("error"))
@@ -788,6 +829,7 @@ fn place(app: Rc<RefCell<App>>) {
             render_ticket(&app);
             return;
         }
+        crate::config::haptic("success");
         if let Some(paper) = out.get("paper") {
             app.borrow_mut().paper = Some(paper.clone());
         }
@@ -924,7 +966,8 @@ fn connect(app: &Rc<RefCell<App>>) {
     if app.borrow().paper_source.is_some() {
         return;
     }
-    let Ok(source) = web_sys::EventSource::new("/api/paper/stream") else { return };
+    let stream_url = crate::config::api_url("/api/paper/stream");
+    let Ok(source) = web_sys::EventSource::new(&stream_url) else { return };
     {
         let app = app.clone();
         on(&source, "hello", move |event: web_sys::MessageEvent| {
@@ -1124,21 +1167,19 @@ fn wire(app: &Rc<RefCell<App>>) {
     }
     if let Some(button) = by_id("quickBuy") {
         let app = app.clone();
-        on_click(&button, move |_event| {
-            app.borrow_mut().ticket_side = "BUY".into();
-            open_dock(&app, "positions");
-            sync_ticket(&app, true);
-            focus_input("#tkQty");
-        });
+        on_click(&button, move |_event| open_order(&app, "BUY"));
     }
     if let Some(button) = by_id("quickSell") {
         let app = app.clone();
-        on_click(&button, move |_event| {
-            app.borrow_mut().ticket_side = "SELL".into();
-            open_dock(&app, "positions");
-            sync_ticket(&app, true);
-            focus_input("#tkQty");
-        });
+        on_click(&button, move |_event| open_order(&app, "SELL"));
+    }
+    if let Some(button) = by_id("tdBuy") {
+        let app = app.clone();
+        on_click(&button, move |_event| open_order(&app, "BUY"));
+    }
+    if let Some(button) = by_id("tdSell") {
+        let app = app.clone();
+        on_click(&button, move |_event| open_order(&app, "SELL"));
     }
     if let Some(host) = by_id("tdTables") {
         let app = app.clone();

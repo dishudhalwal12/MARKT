@@ -15,7 +15,7 @@ use std::{
 use axum::{
     body::Body,
     extract::{Request, State},
-    http::{header, Response, StatusCode},
+    http::{header, HeaderValue, Method, Response, StatusCode},
     routing::any,
     Router,
 };
@@ -147,9 +147,22 @@ async fn shutdown_signal() {
 /// Route the health check and paper engine first, then fall through to the
 /// upstream proxy.
 async fn api(State(state): State<AppState>, req: Request) -> Response<Body> {
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+
+    // Tauri's custom-protocol webview is cross-origin to the MARKT server, so
+    // JSON and SSE requests both need a preflight-capable CORS response. The
+    // response body is untouched, which keeps event streams streaming.
+    if req.method() == Method::OPTIONS {
+        return cors_preflight(origin.as_deref());
+    }
+
     let path = req.uri().path().to_string();
-    if path == "/api/health" {
-        return send_json(
+    let mut response = if path == "/api/health" {
+        send_json(
             StatusCode::OK,
             json!({
                 "ok": true,
@@ -157,12 +170,74 @@ async fn api(State(state): State<AppState>, req: Request) -> Response<Body> {
                 "paper": true,
                 "port": state.port,
             }),
-        );
+        )
+    } else if path.starts_with("/api/paper/") {
+        state.paper.handle(req).await
+    } else {
+        proxy(&state.client, &state.upstream, req).await
+    };
+    apply_cors(&mut response, origin.as_deref());
+    response
+}
+
+/// Origins used by Tauri v2 mobile/desktop webviews plus local development.
+/// Same-origin browser requests have no Origin header and are unaffected.
+fn allowed_cors_origin(origin: &str) -> bool {
+    if matches!(
+        origin,
+        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
+    ) {
+        return true;
     }
-    if path.starts_with("/api/paper/") {
-        return state.paper.handle(req).await;
+    let Ok(url) = url::Url::parse(origin) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
     }
-    proxy(&state.client, &state.upstream, req).await
+    match url.host() {
+        Some(url::Host::Domain(host)) => host == "localhost",
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+fn apply_cors(response: &mut Response<Body>, origin: Option<&str>) {
+    let headers = response.headers_mut();
+    headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    let Some(origin) = origin.filter(|origin| allowed_cors_origin(origin)) else {
+        return;
+    };
+    let Ok(origin) = HeaderValue::from_str(origin) else {
+        return;
+    };
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("accept, content-type, last-event-id, cache-control, x-requested-with"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("x-upstream-cache, x-upstream-ms"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_MAX_AGE,
+        HeaderValue::from_static("86400"),
+    );
+}
+
+fn cors_preflight(origin: Option<&str>) -> Response<Body> {
+    let mut response = Response::builder()
+        .status(StatusCode::NO_CONTENT)
+        .body(Body::empty())
+        .expect("valid preflight response");
+    apply_cors(&mut response, origin);
+    response
 }
 
 /// Proxy every other /api/* request upstream, preserving SSE streams.
@@ -520,4 +595,35 @@ fn find_public_dir() -> Result<PathBuf, IoError> {
         ErrorKind::NotFound,
         "could not find public/ (set MARKT_PUBLIC_DIR to the MARKT public directory)",
     ))
+}
+
+#[cfg(test)]
+mod cors_tests {
+    use super::allowed_cors_origin;
+
+    #[test]
+    fn allows_tauri_and_local_development_origins() {
+        for origin in [
+            "tauri://localhost",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+            "http://localhost:1420",
+            "http://127.0.0.1:5173",
+            "http://[::1]:5173",
+        ] {
+            assert!(allowed_cors_origin(origin), "{origin} should be allowed");
+        }
+    }
+
+    #[test]
+    fn rejects_unrelated_web_origins() {
+        for origin in [
+            "https://evil.example",
+            "http://192.168.1.20:5173",
+            "file://",
+            "not a url",
+        ] {
+            assert!(!allowed_cors_origin(origin), "{origin} should be rejected");
+        }
+    }
 }

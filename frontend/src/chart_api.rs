@@ -77,7 +77,7 @@ pub fn series_definition(kind: &str) -> JsValue {
 
 pub fn base_chart_options() -> JsValue {
     to_js(&json!({
-        "autoSize": true,
+        "autoSize": false,
         "layout": {
             "background": {"type": "solid", "color": "#000000"},
             "textColor": "rgba(245,245,247,.55)",
@@ -192,6 +192,18 @@ pub fn set_pane_height(chart: &JsValue, index: usize, height: f64) {
     if !pane.is_undefined() {
         call1(&pane, "setHeight", &JsValue::from_f64(height));
     }
+}
+
+pub fn resize_chart(chart: &JsValue, width: f64, height: f64) {
+    if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    call2(
+        chart,
+        "resize",
+        &JsValue::from_f64(width.round()),
+        &JsValue::from_f64(height.round()),
+    );
 }
 
 pub fn remove_chart(chart: &JsValue) {
