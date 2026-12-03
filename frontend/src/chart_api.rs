@@ -113,7 +113,7 @@ pub fn base_chart_options() -> JsValue {
 pub fn interaction_options(mobile: bool) -> JsValue {
     if mobile {
         to_js(&json!({
-            "trackingMode": {"exitMode": 0},
+            "trackingMode": {"exitMode": 1},
             "handleScroll": {
                 "horzTouchDrag": true,
                 "vertTouchDrag": false,
@@ -269,6 +269,23 @@ pub fn coordinate_to_price(series: &JsValue, y: f64) -> Option<f64> {
     call1(series, "coordinateToPrice", &JsValue::from_f64(y))
         .as_f64()
         .filter(|value| value.is_finite())
+}
+
+pub fn set_crosshair_position(chart: &JsValue, price: f64, time: &JsValue, series: &JsValue) {
+    if !price.is_finite() {
+        return;
+    }
+    call3(
+        chart,
+        "setCrosshairPosition",
+        &JsValue::from_f64(price),
+        time,
+        series,
+    );
+}
+
+pub fn clear_crosshair_position(chart: &JsValue) {
+    call0(chart, "clearCrosshairPosition");
 }
 
 pub fn pane_at(chart: &JsValue, index: usize) -> JsValue {

@@ -714,9 +714,26 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     }) as Box<dyn FnMut(JsValue)>);
     api::call1(&chart, "subscribeCrosshairMove", cross.as_ref());
 
+    // A click synthesized after a long-press, drag or double-tap must not
+    // re-pin/clear the inspection crosshair. The deadline is time-based, so
+    // there is no timer to race with the next tap.
+    let suppress_click_until = Rc::new(Cell::new(0.0_f64));
+    // Snapshot the active inspection at pointer-down. LWC's OnNextTap can
+    // clear its crosshair before the click arrives, so the click alone cannot
+    // tell whether this tap should dismiss an existing inspection.
+    let active_at_down = Rc::new(Cell::new(None::<(f64, i64)>));
     let app_click = app.clone();
+    let click_suppress = suppress_click_until.clone();
+    let click_down = active_at_down.clone();
     let click = Closure::wrap(Box::new(move |param: JsValue| {
-        on_chart_click(app_click.clone(), index, param);
+        let down = click_down.take();
+        if js_sys::Date::now() < click_suppress.get() {
+            // Consume the synthetic click so the suppression cannot swallow
+            // the user's next deliberate tap.
+            click_suppress.set(0.0);
+            return;
+        }
+        on_chart_click(app_click.clone(), index, param, down);
     }) as Box<dyn FnMut(JsValue)>);
     api::call1(&chart, "subscribeClick", click.as_ref());
 
@@ -725,11 +742,37 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     let tap_start = Rc::new(Cell::new(None::<(f64, f64, f64)>));
     let last_tap = Rc::new(Cell::new(None::<(f64, f64, f64)>));
     let down_start = tap_start.clone();
+    let down_suppress = suppress_click_until.clone();
+    let down_active = active_at_down.clone();
+    let down_app = app.clone();
     on(&element, "pointerdown", move |event: web_sys::PointerEvent| {
-        if chart_tap_ignored(&event) || !event.is_primary() {
+        if !event.is_primary() {
+            if event.pointer_type() == "touch" {
+                // A second finger starts a pinch. Never let its synthetic click
+                // pin a crosshair when the pinch ends.
+                suppress_chart_click_for(&down_suppress, 700.0);
+            }
             down_start.set(None);
+            down_active.set(None);
             return;
         }
+        if chart_tap_ignored(&event) {
+            down_start.set(None);
+            down_active.set(None);
+            return;
+        }
+        let active = {
+            let state = down_app.borrow();
+            state
+                .panes
+                .get(index)
+                .and_then(|pane| {
+                    let y = pane.ruler.as_ref().and_then(|ruler| ruler.cursor_y)?;
+                    let time = pane.hover_bar.as_ref().map(|bar| bar.time)?;
+                    Some((y, time))
+                })
+        };
+        down_active.set(active);
         down_start.set(Some((
             event.time_stamp(),
             event.client_x() as f64,
@@ -738,9 +781,14 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     });
     let up_start = tap_start.clone();
     let up_last = last_tap.clone();
+    let up_active = active_at_down.clone();
     let tap_app = app.clone();
+    let tap_suppress = suppress_click_until.clone();
     on(&element, "pointerup", move |event: web_sys::PointerEvent| {
-        if chart_tap_ignored(&event) || !event.is_primary() {
+        if !event.is_primary() || chart_tap_ignored(&event) {
+            if event.pointer_type() == "touch" {
+                suppress_chart_click_for(&tap_suppress, 700.0);
+            }
             up_start.set(None);
             up_last.set(None);
             return;
@@ -750,7 +798,11 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
         let x = event.client_x() as f64;
         let y = event.client_y() as f64;
         let moved = ((x - start_x).powi(2) + (y - start_y).powi(2)).sqrt();
-        if now - started > 320.0 || moved > 14.0 {
+        // LWC enters touch tracking after ~240ms. Its eventual synthetic click
+        // must not dismiss the crosshair the user is still inspecting.
+        if now - started > 240.0 || moved > 14.0 {
+            suppress_chart_click(&tap_suppress);
+            up_active.set(None);
             up_last.set(None);
             return;
         }
@@ -758,6 +810,8 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
             let gap = now - last_time;
             let distance = ((x - last_x).powi(2) + (y - last_y).powi(2)).sqrt();
             if gap <= 340.0 && distance <= 28.0 {
+                suppress_chart_click(&tap_suppress);
+                up_active.set(None);
                 up_last.set(None);
                 reset_chart(&tap_app, index);
                 return;
@@ -767,9 +821,15 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     });
     let cancel_start = tap_start.clone();
     let cancel_last = last_tap.clone();
-    on(&element, "pointercancel", move |_event: web_sys::PointerEvent| {
+    let cancel_active = active_at_down.clone();
+    let cancel_suppress = suppress_click_until.clone();
+    on(&element, "pointercancel", move |event: web_sys::PointerEvent| {
+        if event.pointer_type() == "touch" {
+            suppress_chart_click_for(&cancel_suppress, 700.0);
+        }
         cancel_start.set(None);
         cancel_last.set(None);
+        cancel_active.set(None);
     });
 
     let app_range = app.clone();
@@ -809,6 +869,17 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     app.borrow_mut().panes.push(pane);
     paint_pane_head(app, index);
     kick_ruler(app, index);
+}
+
+fn suppress_chart_click_for(until: &Rc<Cell<f64>>, window_ms: f64) {
+    let deadline = js_sys::Date::now() + window_ms;
+    if deadline > until.get() {
+        until.set(deadline);
+    }
+}
+
+fn suppress_chart_click(until: &Rc<Cell<f64>>) {
+    suppress_chart_click_for(until, 180.0);
 }
 
 fn chart_tap_ignored(event: &web_sys::PointerEvent) -> bool {
@@ -1980,7 +2051,42 @@ fn apply_range(app: &Rc<RefCell<App>>, index: usize, range: &str, record: bool) 
     kick_ruler(app, index);
 }
 
+fn clear_inspect_crosshair(app: &Rc<RefCell<App>>, index: usize) {
+    if !crate::config::is_mobile_viewport() {
+        return;
+    }
+    let (chart, last) = {
+        let mut state = app.borrow_mut();
+        let Some(pane) = state.panes.get_mut(index) else { return };
+        let active = pane
+            .ruler
+            .as_ref()
+            .and_then(|ruler| ruler.cursor_y)
+            .is_some();
+        if !active {
+            return;
+        }
+        if let Some(ruler) = pane.ruler.as_mut() {
+            ruler.cursor_y = None;
+            ruler.cursor_price = None;
+            ruler.dirty = true;
+        }
+        pane.hover_bar = None;
+        (pane.chart.clone(), pane.bars.last().cloned())
+    };
+    api::clear_crosshair_position(&chart);
+    if let Some(last) = last {
+        paint_pane_ohlc(app, index, last);
+    }
+    kick_ruler(app, index);
+}
+
 fn on_visible_range(app: Rc<RefCell<App>>, index: usize, range: JsValue) {
+    if crate::config::is_mobile_viewport() {
+        // Panning, pinch zoom and time-range changes all land here. A pinned
+        // inspection crosshair should not float over a new viewport.
+        clear_inspect_crosshair(&app, index);
+    }
     let from = api::get(&range, "from").as_f64().unwrap_or(0.0);
     let to = api::get(&range, "to").as_f64().unwrap_or(0.0);
     kick_ruler(&app, index);
@@ -2089,9 +2195,94 @@ fn on_crosshair(app: Rc<RefCell<App>>, index: usize, param: JsValue) {
     }
 }
 
-fn on_chart_click(app: Rc<RefCell<App>>, index: usize, param: JsValue) {
+fn inspect_chart_tap(
+    app: &Rc<RefCell<App>>,
+    index: usize,
+    param: &JsValue,
+    active_at_down: Option<(f64, i64)>,
+) {
+    let point = api::get(param, "point");
+    if point.is_undefined() || point.is_null() {
+        return;
+    }
+    let y = api::get(&point, "y").as_f64().unwrap_or(f64::NAN);
+    if !y.is_finite() {
+        return;
+    }
+    let time = api::get(param, "time");
+    if time.is_undefined() || time.is_null() {
+        return;
+    }
+    let Some(time_secs) = time.as_f64().map(|value| value.round() as i64) else {
+        return;
+    };
+    let Some(plot_height) = app
+        .borrow()
+        .panes
+        .get(index)
+        .map(|pane| (pane.el.client_height() as f64 - RULER_TIME_SCALE_HEIGHT).max(0.0))
+    else {
+        return;
+    };
+    if y < 0.0 || y > plot_height {
+        return;
+    }
+    let (chart, main, active_cursor_y, active_time, bar) = {
+        let state = app.borrow();
+        let Some(pane) = state.panes.get(index) else { return };
+        (
+            pane.chart.clone(),
+            pane.main.clone(),
+            pane.ruler.as_ref().and_then(|ruler| ruler.cursor_y),
+            pane.hover_bar.as_ref().map(|bar| bar.time),
+            pane.bars.iter().find(|bar| bar.time == time_secs).cloned(),
+        )
+    };
+    let Some(main) = main else { return };
+    let same_spot = active_cursor_y
+        .map(|cursor_y| (cursor_y - y).abs() <= 16.0)
+        .unwrap_or(false)
+        && active_time == Some(time_secs);
+    let dismissed_spot = active_at_down
+        .map(|(cursor_y, time)| (cursor_y - y).abs() <= 16.0 && time == time_secs)
+        .unwrap_or(false);
+    if same_spot || dismissed_spot {
+        clear_inspect_crosshair(app, index);
+        return;
+    }
+    let Some(price) = api::coordinate_to_price(&main, y) else { return };
+    api::set_crosshair_position(&chart, price, &time, &main);
+    {
+        let mut state = app.borrow_mut();
+        let Some(pane) = state.panes.get_mut(index) else { return };
+        if let Some(ruler) = pane.ruler.as_mut() {
+            ruler.cursor_y = Some(y);
+            ruler.cursor_price = Some(price);
+            ruler.display_y = Some(y);
+            ruler.dirty = true;
+        }
+        if let Some(bar) = bar.clone() {
+            pane.hover_bar = Some(bar);
+        }
+    }
+    if let Some(bar) = bar {
+        paint_pane_ohlc(app, index, bar);
+    }
+    kick_ruler(app, index);
+}
+
+fn on_chart_click(
+    app: Rc<RefCell<App>>,
+    index: usize,
+    param: JsValue,
+    active_at_down: Option<(f64, i64)>,
+) {
     set_active(&app, index);
     let tool = app.borrow().tool.clone();
+    if crate::config::is_mobile_viewport() && tool != "hline" {
+        inspect_chart_tap(&app, index, &param, active_at_down);
+        return;
+    }
     if tool != "hline" {
         return;
     }
@@ -2912,6 +3103,7 @@ fn bind_search(app: &Rc<RefCell<App>>) {
 }
 
 fn zoom_chart(app: &Rc<RefCell<App>>, index: usize, direction: &str) {
+    clear_inspect_crosshair(app, index);
     let chart = {
         let state = app.borrow();
         let Some(pane) = state.panes.get(index) else { return };
@@ -2931,6 +3123,7 @@ fn zoom_chart(app: &Rc<RefCell<App>>, index: usize, direction: &str) {
 }
 
 fn go_live(app: &Rc<RefCell<App>>, index: usize) {
+    clear_inspect_crosshair(app, index);
     let chart = {
         let state = app.borrow();
         let Some(pane) = state.panes.get(index) else { return };
@@ -2944,6 +3137,7 @@ fn go_live(app: &Rc<RefCell<App>>, index: usize) {
 }
 
 fn reset_chart(app: &Rc<RefCell<App>>, index: usize) {
+    clear_inspect_crosshair(app, index);
     let range = app.borrow().range.clone();
     apply_range(app, index, &range, false);
     go_live(app, index);
