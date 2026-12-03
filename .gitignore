@@ -33,6 +33,8 @@ Thumbs.db
 
 # Agent workflow, CI, and editor metadata. These stay on local disks for the
 # people/agents using this checkout, but are not part of the MARKT site.
+# The agent change log is local too: it records agent work, not site code.
+/LOG.md
 /.agents/
 /.github/
 /AGENTS.md
