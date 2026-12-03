@@ -110,21 +110,12 @@ account. Keep it on a trusted network.
 
 ```text
 .
-├── public/                     # Browser app (vanilla HTML/CSS/JS)
-│   ├── index.html              # Live Charts
-│   ├── dashboard.html          # Markets / options / OI / news
+├── public/                     # Browser assets (no HTML or CSS files)
 │   ├── favicon.svg
 │   └── assets/
-│       ├── css/
-│       │   ├── styles.css      # Shared dashboard shell
-│       │   ├── charts.css      # Charts page and multi-pane layout
-│       │   └── trade.css       # Paper-trading dock
-│       ├── js/
-│       │   ├── charts.js       # Chart state, data, indicators, panes
-│       │   ├── trade.js        # Paper-trading dock
-│       │   └── dashboard.js    # Dashboard tabs and widgets
-│       └── vendor/
-│           └── lightweight-charts.js
+│       ├── vendor/
+│       │   └── lightweight-charts.js
+│       └── wasm/               # Compiled frontend (committed)
 ├── frontend/                   # Rust/WASM browser application
 │   ├── Cargo.toml
 │   └── src/
@@ -140,7 +131,8 @@ account. Keep it on a trusted network.
 │       ├── Cargo.toml
 │       ├── Cargo.lock
 │       └── src/
-│           ├── main.rs         # Static server + API proxy + paper route
+│           ├── main.rs         # Asset routes + API proxy + paper route
+│           ├── web/            # Document shells and stylesheets (Rust)
 │           └── paper/          # Engine, SQLite store, charges, clock
 ├── data/                       # Ignored: SQLite database and logs
 ├── licenses/

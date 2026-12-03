@@ -2,6 +2,7 @@
 //! + the paper-trading engine.
 
 mod paper;
+mod web;
 
 use std::{
     env,
@@ -100,6 +101,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         port,
     };
     let app = Router::new()
+        .route("/", any(web_index))
+        .route("/index.html", any(web_index))
+        .route("/dashboard", any(web_dashboard))
+        .route("/dashboard.html", any(web_dashboard))
+        .route("/assets/css/styles.css", any(web_styles_css))
+        .route("/assets/css/charts.css", any(web_charts_css))
+        .route("/assets/css/trade.css", any(web_trade_css))
         .fallback(static_file)
         .route("/api/{*rest}", any(api))
         .with_state(state.clone());
@@ -255,21 +263,59 @@ fn upstream_error(error: &reqwest::Error) -> Response<Body> {
     )
 }
 
-/// Serve the static browser app. `/` maps to index.html, `/dashboard` maps to
-/// dashboard.html, and missing files are a plain 404 (matching the original server).
+/// Serve a document shell or stylesheet compiled into the binary. The bytes and
+/// headers match what the static handler would have produced for the former
+/// `public/index.html`, `public/dashboard.html`, and `public/assets/css/*.css`.
+async fn web_index(req: Request) -> Response<Body> {
+    compiled_response(&req, web::INDEX_HTML, web::HTML_TYPE)
+}
+
+async fn web_dashboard(req: Request) -> Response<Body> {
+    compiled_response(&req, web::DASHBOARD_HTML, web::HTML_TYPE)
+}
+
+async fn web_styles_css(req: Request) -> Response<Body> {
+    compiled_response(&req, web::STYLES_CSS, web::CSS_TYPE)
+}
+
+async fn web_charts_css(req: Request) -> Response<Body> {
+    compiled_response(&req, web::CHARTS_CSS, web::CSS_TYPE)
+}
+
+async fn web_trade_css(req: Request) -> Response<Body> {
+    compiled_response(&req, web::TRADE_CSS, web::CSS_TYPE)
+}
+
+fn compiled_response(req: &Request, body: &'static str, content_type: &'static str) -> Response<Body> {
+    if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD {
+        return not_found();
+    }
+    let is_head = req.method() == axum::http::Method::HEAD;
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CACHE_CONTROL, "no-cache")
+        .header(header::CONTENT_LENGTH, body.len().to_string())
+        .header("x-content-type-options", "nosniff")
+        .header("referrer-policy", "same-origin")
+        .body(if is_head {
+            Body::empty()
+        } else {
+            Body::from(body)
+        })
+        .expect("valid compiled response")
+}
+
+/// Serve the remaining browser assets from `public/` (favicon, vendored charts,
+/// compiled WASM). Missing files are a plain 404 (matching the original server).
 async fn static_file(State(state): State<AppState>, req: Request) -> Response<Body> {
     if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD {
         return not_found();
     }
 
     let path = req.uri().path();
-    let requested = if path == "/" {
-        "/index.html".to_string()
-    } else if path == "/dashboard" {
-        "/dashboard.html".to_string()
-    } else {
-        path.to_string()
-    };
+    let requested = path.to_string();
 
     let relative = requested.trim_start_matches('/');
     let mut candidate = state.public.clone();
@@ -510,8 +556,10 @@ fn find_public_dir() -> Result<PathBuf, IoError> {
             .join("public"),
     );
 
+    // The document shells are compiled into this binary, so probe an asset the
+    // server still has to read from disk to recognise `public/`.
     for candidate in candidates {
-        if candidate.join("index.html").is_file() {
+        if candidate.join("assets/vendor/lightweight-charts.js").is_file() {
             return candidate.canonicalize();
         }
     }

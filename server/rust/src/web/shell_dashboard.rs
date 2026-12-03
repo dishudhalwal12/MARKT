@@ -1,4 +1,10 @@
-<!doctype html>
+//! MARKT dashboard document shell.
+//!
+//! Generated from the former `public/dashboard.html` static asset. This is the exact byte
+//! sequence the browser receives; edit it deliberately and re-check the
+//! `web::tests::golden_bytes` fingerprints.
+
+pub const DASHBOARD_HTML: &str = r##"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -150,3 +156,4 @@
 </script>
 </body>
 </html>
+"##;
