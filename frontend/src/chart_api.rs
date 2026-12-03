@@ -110,11 +110,32 @@ pub fn base_chart_options() -> JsValue {
     }))
 }
 
-pub fn chart_options_with_formatter(formatter: &JsValue) -> JsValue {
+pub fn chart_options_with_formatter(formatter: &JsValue, mobile: bool) -> JsValue {
     let options = base_chart_options();
     let time_scale = get(&options, "timeScale");
     set(&time_scale, "tickMarkFormatter", formatter);
+    if mobile {
+        let price_scale = get(&options, "rightPriceScale");
+        set(&price_scale, "visible", &JsValue::FALSE);
+        let crosshair = get(&options, "crosshair");
+        let hor_line = get(&crosshair, "horLine");
+        set(&hor_line, "labelVisible", &JsValue::FALSE);
+    }
     options
+}
+
+pub fn apply_price_scale_mode(chart: &JsValue, mobile: bool) {
+    let scale = price_scale(chart, "right");
+    call1(
+        &scale,
+        "applyOptions",
+        &to_js(&json!({"visible": !mobile})),
+    );
+    call1(
+        chart,
+        "applyOptions",
+        &to_js(&json!({"crosshair": {"horLine": {"labelVisible": !mobile}}})),
+    );
 }
 
 pub fn chart_time_scale(chart: &JsValue) -> JsValue {
@@ -177,6 +198,24 @@ pub fn scroll_to_realtime(chart: &JsValue) {
 
 pub fn price_scale(chart: &JsValue, id: &str) -> JsValue {
     call1(chart, "priceScale", &JsValue::from_str(id))
+}
+
+pub fn price_to_coordinate(series: &JsValue, price: f64) -> Option<f64> {
+    if !price.is_finite() {
+        return None;
+    }
+    call1(series, "priceToCoordinate", &JsValue::from_f64(price))
+        .as_f64()
+        .filter(|value| value.is_finite())
+}
+
+pub fn coordinate_to_price(series: &JsValue, y: f64) -> Option<f64> {
+    if !y.is_finite() {
+        return None;
+    }
+    call1(series, "coordinateToPrice", &JsValue::from_f64(y))
+        .as_f64()
+        .filter(|value| value.is_finite())
 }
 
 pub fn pane_at(chart: &JsValue, index: usize) -> JsValue {

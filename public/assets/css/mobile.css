@@ -424,6 +424,20 @@
     text-overflow: ellipsis;
   }
 
+  .pane-ruler {
+    display: block;
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 24px;
+    left: auto;
+    width: 96px;
+    height: calc(100% - 24px);
+    z-index: 5;
+    pointer-events: none;
+    background: transparent;
+  }
+
   /* ------------------------------------------------------------ bottom nav */
   .bottom-nav {
     position: fixed;

@@ -9,7 +9,7 @@ use js_sys::Map;
 use serde_json::{json, Value};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{Element, HtmlElement};
+use web_sys::{Element, HtmlCanvasElement, HtmlElement};
 
 use crate::{chart_api as api, state::*, util::*};
 
@@ -21,6 +21,10 @@ const TF_PRESETS: [&str; 7] = ["1s", "5s", "1m", "5m", "15m", "1h", "1D"];
 const BASE_IVS: [&str; 12] = ["45m", "30m", "15m", "10m", "5m", "3m", "2m", "1m", "4h", "3h", "2h", "1h"];
 const SESSION_ANCHOR: i64 = 13500;
 const TICK_KEEP: i64 = 6 * 3600;
+const RULER_TIME_SCALE_HEIGHT: f64 = 24.0;
+const RULER_TICK_STEP: f64 = 8.0;
+const RULER_WAVE_RADIUS: f64 = 34.0;
+const RULER_WAVE_SIGMA: f64 = 10.5;
 
 #[derive(Clone)]
 struct IntervalPlan {
@@ -613,7 +617,7 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     let Ok(element) = element.dyn_into::<HtmlElement>() else { return };
     let _ = element.set_class_name("pane");
     element.set_inner_html(
-        r#"<div class="pane-head"><span class="ps"></span><span class="pn"></span><span class="pp"></span><span class="pc"></span></div><div class="pane-ohlc"></div><div class="pane-note hidden"></div>"#,
+        r#"<div class="pane-head"><span class="ps"></span><span class="pn"></span><span class="pp"></span><span class="pc"></span></div><div class="pane-ohlc"></div><div class="pane-note hidden"></div><canvas class="pane-ruler"></canvas>"#,
     );
     let _ = grid.append_child(&element);
 
@@ -642,20 +646,29 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
         JsValue::from_str(&text)
     }) as Box<dyn FnMut(f64, i32) -> JsValue>);
 
-    let options = api::chart_options_with_formatter(tick.as_ref());
+    let mobile = crate::config::is_mobile_viewport();
+    let options = api::chart_options_with_formatter(tick.as_ref(), mobile);
     let chart = api::create_chart(&element, &options);
     apply_time_scale(app, &chart);
     let index = app.borrow().panes.len();
+    let ruler = element
+        .query_selector(".pane-ruler")
+        .ok()
+        .flatten()
+        .and_then(|node| node.dyn_into::<HtmlCanvasElement>().ok())
+        .map(|canvas| Ruler::new(canvas, mobile));
 
     // LWC's autoSize only works while the parent has a real height. An explicit
     // observer keeps portrait/landscape rotation, iOS dynamic toolbars, and the
     // mobile drawer transitions in sync with the actual pane box.
     let resize_chart = chart.clone();
     let resize_el = element.clone();
+    let resize_app = app.clone();
     let resize_cb = Closure::wrap(Box::new(move |_entries: js_sys::Array, _observer: JsValue| {
         let width = resize_el.client_width() as f64;
         let height = resize_el.client_height() as f64;
         api::resize_chart(&resize_chart, width, height);
+        kick_ruler(&resize_app, index);
     }) as Box<dyn FnMut(js_sys::Array, JsValue)>);
     let resize = web_sys::ResizeObserver::new(resize_cb.as_ref().unchecked_ref()).ok();
     if let Some(observer) = resize.as_ref() {
@@ -683,6 +696,25 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     }) as Box<dyn FnMut(JsValue)>);
     api::call1(&chart, "subscribeClick", click.as_ref());
 
+    let release_app = app.clone();
+    on(&element, "pointerup", move |event: web_sys::PointerEvent| {
+        if event.pointer_type() == "touch" {
+            release_ruler_cursor(&release_app, index);
+        }
+    });
+    let cancel_app = app.clone();
+    on(&element, "pointercancel", move |_event: web_sys::PointerEvent| {
+        release_ruler_cursor(&cancel_app, index);
+    });
+    let touch_end_app = app.clone();
+    on(&element, "touchend", move |_event: web_sys::Event| {
+        release_ruler_cursor(&touch_end_app, index);
+    });
+    let touch_cancel_app = app.clone();
+    on(&element, "touchcancel", move |_event: web_sys::Event| {
+        release_ruler_cursor(&touch_cancel_app, index);
+    });
+
     let app_range = app.clone();
     let range = Closure::wrap(Box::new(move |value: JsValue| {
         on_visible_range(app_range.clone(), index, value);
@@ -705,6 +737,7 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
         quote: None,
         hover_bar: None,
         quote_last: 0,
+        ruler,
         lines: Vec::new(),
         paper_lines: Vec::new(),
         _tick: Some(tick),
@@ -718,6 +751,7 @@ fn create_pane(app: &Rc<RefCell<App>>, meta: Symbol) {
     add_main_series_to_pane(&mut pane, &chart_type);
     app.borrow_mut().panes.push(pane);
     paint_pane_head(app, index);
+    kick_ruler(app, index);
 }
 
 fn add_main_series_to_pane(pane: &mut Pane, chart_type: &str) {
@@ -757,6 +791,269 @@ fn add_main_series_to_pane(pane: &mut Pane, chart_type: &str) {
     };
     let options = api::to_js(&options);
     pane.main = Some(api::add_series(&pane.chart, kind, &options, None));
+}
+
+fn ruler_live_price(pane: &Pane) -> Option<f64> {
+    // The chart's price line sits at the last plotted close, so use the same
+    // value here. A quote can be a few seconds ahead of the candle poll and
+    // would detach the ruler from the line it is meant to anchor.
+    pane.bars
+        .last()
+        .map(|bar| bar.close)
+        .filter(|price| price.is_finite() && *price > 0.0)
+        .or_else(|| {
+            pane.quote
+                .as_ref()
+                .map(|quote| quote.price)
+                .filter(|price| price.is_finite() && *price > 0.0)
+        })
+}
+
+fn clear_ruler_cursor(app: &Rc<RefCell<App>>, index: usize) {
+    {
+        let mut state = app.borrow_mut();
+        let Some(pane) = state.panes.get_mut(index) else { return };
+        let Some(ruler) = pane.ruler.as_mut() else { return };
+        if ruler.cursor_y.is_none() && ruler.cursor_price.is_none() {
+            return;
+        }
+        ruler.cursor_y = None;
+        ruler.cursor_price = None;
+        ruler.dirty = true;
+    }
+    kick_ruler(app, index);
+}
+
+fn release_ruler_cursor(app: &Rc<RefCell<App>>, index: usize) {
+    clear_ruler_cursor(app, index);
+    let app = app.clone();
+    set_timeout(40, move || clear_ruler_cursor(&app, index));
+}
+
+fn kick_ruler(app: &Rc<RefCell<App>>, index: usize) {
+    let start = {
+        let mut state = app.borrow_mut();
+        let Some(pane) = state.panes.get_mut(index) else { return };
+        let Some(ruler) = pane.ruler.as_mut() else { return };
+        if !ruler.mobile {
+            return;
+        }
+        ruler.dirty = true;
+        if ruler.looping {
+            return;
+        }
+        ruler.looping = true;
+        true
+    };
+    if start {
+        let app = app.clone();
+        request_animation_frame(move || ruler_frame(app, index));
+    }
+}
+
+fn ruler_frame(app: Rc<RefCell<App>>, index: usize) {
+    let mut again = false;
+    {
+        let Ok(mut state) = app.try_borrow_mut() else {
+            let app = app.clone();
+            request_animation_frame(move || ruler_frame(app, index));
+            return;
+        };
+        let Some(pane) = state.panes.get_mut(index) else { return };
+        let main = pane.main.clone();
+        let live_price = ruler_live_price(pane);
+        let Some(ruler) = pane.ruler.as_mut() else { return };
+        if !crate::config::is_mobile_viewport() || !ruler.mobile {
+            ruler.looping = false;
+            ruler.dirty = false;
+            return;
+        }
+
+        let live_y = main
+            .as_ref()
+            .and_then(|main| live_price.and_then(|price| api::price_to_coordinate(main, price)));
+        if let Some(live_y) = live_y {
+            if ruler
+                .live_y
+                .map_or(true, |previous| (previous - live_y).abs() > 0.02)
+            {
+                ruler.live_y = Some(live_y);
+                ruler.dirty = true;
+            }
+        }
+
+        let cursor_y = ruler.cursor_y;
+        let Some(target) = cursor_y.or(live_y) else {
+            ruler.looping = false;
+            return;
+        };
+        let previous = ruler.display_y;
+        let display = match previous {
+            Some(previous) if cursor_y.is_some() => previous + (target - previous) * 0.65,
+            Some(previous) => previous + (target - previous) * 0.30,
+            None => target,
+        };
+        ruler.display_y = Some(display);
+        let moved = previous.map_or(true, |previous| (previous - display).abs() > 0.01);
+        let label_price = if cursor_y.is_some() {
+            ruler.cursor_price.or(live_price)
+        } else {
+            live_price
+        };
+        if ruler.dirty || moved {
+            draw_pane_ruler(&ruler.canvas, display, label_price);
+            ruler.dirty = false;
+        }
+        if (target - display).abs() < 0.2 {
+            ruler.looping = false;
+        } else {
+            again = true;
+        }
+    }
+    if again {
+        let app = app.clone();
+        request_animation_frame(move || ruler_frame(app, index));
+    }
+}
+
+fn draw_pane_ruler(canvas: &HtmlCanvasElement, focus_y: f64, price: Option<f64>) {
+    let width = canvas.client_width() as f64;
+    let height = canvas.client_height() as f64;
+    if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    let dpr = window().device_pixel_ratio().max(1.0);
+    let pixel_width = (width * dpr).round() as u32;
+    let pixel_height = (height * dpr).round() as u32;
+    if canvas.width() != pixel_width {
+        canvas.set_width(pixel_width);
+    }
+    if canvas.height() != pixel_height {
+        canvas.set_height(pixel_height);
+    }
+    let Ok(context) = canvas.get_context("2d") else { return };
+    let Some(context) = context.and_then(|value| value.dyn_into::<web_sys::CanvasRenderingContext2d>().ok()) else {
+        return;
+    };
+    let _ = context.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
+    context.clear_rect(0.0, 0.0, width, height);
+
+    let focus = focus_y.clamp(8.0, (height - 8.0).max(8.0));
+    let snap = |value: f64| ((value * dpr).floor() + 0.5) / dpr;
+    let edge = |value: f64| {
+        let distance = value.min(height - value).max(0.0) / 16.0;
+        let t = distance.min(1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+
+    let mut tick_y = 0.0;
+    while tick_y <= height + 0.01 {
+        let dy = (tick_y - focus).abs();
+        if dy >= 2.0 {
+            let falloff = if dy <= RULER_WAVE_RADIUS {
+                (-(dy * dy) / (2.0 * RULER_WAVE_SIGMA * RULER_WAVE_SIGMA)).exp()
+            } else {
+                0.0
+            };
+            let length = 6.0 + 20.0 * falloff;
+            let opacity = (0.22 + 0.73 * falloff) * edge(tick_y);
+            let line_width = 1.0 + 0.75 * falloff * falloff;
+            stroke_ruler_tick(&context, width, snap(tick_y), length, line_width, opacity);
+        }
+        tick_y += RULER_TICK_STEP;
+    }
+
+    let focus = snap(focus);
+    stroke_ruler_tick(&context, width, focus, 26.0, 1.75, 0.95 * (0.65 + 0.35 * edge(focus)));
+
+    let Some(price) = price.filter(|price| price.is_finite()) else { return };
+    let label = nf(Some(price), 2);
+    context.set_global_alpha(1.0);
+    context.set_font("600 11px ui-monospace, SFMono-Regular, Menlo, monospace");
+    context.set_text_align("right");
+    context.set_text_baseline("alphabetic");
+    let text_width = context
+        .measure_text(&label)
+        .map(|metrics| metrics.width())
+        .unwrap_or(label.chars().count() as f64 * 6.6);
+    let text_right = width - 6.0;
+    let baseline = (focus - 6.0).max(16.0);
+    let pill_left = (text_right - text_width - 8.0).max(1.0);
+    let pill_width = (width - 2.0 - pill_left).max(1.0);
+    let pill_top = (baseline - 12.0).max(1.0);
+    rounded_rect(&context, pill_left, pill_top, pill_width, 16.0, 4.0);
+    context.set_fill_style(&JsValue::from_str("rgba(0,0,0,.72)"));
+    let _ = context.fill();
+    context.set_fill_style(&JsValue::from_str("#f5f5f7"));
+    let _ = context.fill_text(&label, text_right, baseline);
+}
+
+fn stroke_ruler_tick(
+    context: &web_sys::CanvasRenderingContext2d,
+    right: f64,
+    y: f64,
+    length: f64,
+    width: f64,
+    opacity: f64,
+) {
+    context.set_global_alpha(opacity.clamp(0.0, 1.0));
+    context.set_stroke_style(&JsValue::from_str("#f5f5f7"));
+    context.set_line_width(width);
+    context.begin_path();
+    context.move_to(right - length, y);
+    context.line_to(right, y);
+    let _ = context.stroke();
+}
+
+fn rounded_rect(
+    context: &web_sys::CanvasRenderingContext2d,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
+) {
+    let radius = radius.min(width / 2.0).min(height / 2.0);
+    context.begin_path();
+    context.move_to(x + radius, y);
+    context.line_to(x + width - radius, y);
+    context.quadratic_curve_to(x + width, y, x + width, y + radius);
+    context.line_to(x + width, y + height - radius);
+    context.quadratic_curve_to(x + width, y + height, x + width - radius, y + height);
+    context.line_to(x + radius, y + height);
+    context.quadratic_curve_to(x, y + height, x, y + height - radius);
+    context.line_to(x, y + radius);
+    context.quadratic_curve_to(x, y, x + radius, y);
+    context.close_path();
+}
+
+fn sync_price_scale_mode(app: &Rc<RefCell<App>>) {
+    let mobile = crate::config::is_mobile_viewport();
+    let count = app.borrow().panes.len();
+    for index in 0..count {
+        let chart = {
+            let mut state = app.borrow_mut();
+            let Some(pane) = state.panes.get_mut(index) else { continue };
+            let Some(ruler) = pane.ruler.as_mut() else { continue };
+            if ruler.mobile == mobile {
+                continue;
+            }
+            ruler.mobile = mobile;
+            ruler.cursor_y = None;
+            ruler.cursor_price = None;
+            ruler.display_y = None;
+            ruler.live_y = None;
+            ruler.dirty = true;
+            if !mobile {
+                ruler.looping = false;
+            }
+            pane.chart.clone()
+        };
+        api::apply_price_scale_mode(&chart, mobile);
+        if mobile {
+            kick_ruler(app, index);
+        }
+    }
 }
 
 fn merge(mut base: Value, extra: Value) -> Value {
@@ -1185,6 +1482,7 @@ fn paint_data(app: &Rc<RefCell<App>>, index: usize) {
     api::set_data(&main, &api::to_js(&data));
     paint_indicators(app, index);
     let _ = chart;
+    kick_ruler(app, index);
 }
 
 fn paint_indicators(app: &Rc<RefCell<App>>, index: usize) {
@@ -1262,8 +1560,11 @@ fn paint_indicators(app: &Rc<RefCell<App>>, index: usize) {
         }
         for pane_index in new_panes {
             let chart = pane.chart.clone();
+            let app_ruler = app.clone();
+            let ruler_index = index;
             request_animation_frame(move || {
                 api::set_pane_height(&chart, pane_index, 58.0);
+                kick_ruler(&app_ruler, ruler_index);
             });
         }
         let labels = [
@@ -1546,6 +1847,7 @@ fn apply_range(app: &Rc<RefCell<App>>, index: usize, range: &str, record: bool) 
     };
     if range == "Max" {
         api::fit_content(&chart);
+        kick_ruler(app, index);
         return;
     }
     let Some(last) = bars.last().map(|bar| bar.time) else { return };
@@ -1582,11 +1884,13 @@ fn apply_range(app: &Rc<RefCell<App>>, index: usize, range: &str, record: bool) 
         idx -= 1;
     }
     api::set_visible_range(&chart, idx as f64, bars.len() as f64 + 3.0);
+    kick_ruler(app, index);
 }
 
 fn on_visible_range(app: Rc<RefCell<App>>, index: usize, range: JsValue) {
     let from = api::get(&range, "from").as_f64().unwrap_or(0.0);
     let to = api::get(&range, "to").as_f64().unwrap_or(0.0);
+    kick_ruler(&app, index);
     let should_load = {
         let Ok(state) = app.try_borrow() else { return };
         let Some(pane) = state.panes.get(index) else { return };
@@ -1599,7 +1903,41 @@ fn on_visible_range(app: Rc<RefCell<App>>, index: usize, range: JsValue) {
 
 fn on_crosshair(app: Rc<RefCell<App>>, index: usize, param: JsValue) {
     let time = api::get(&param, "time");
-    if time.is_undefined() || time.is_null() {
+    let time_missing = time.is_undefined() || time.is_null();
+    let point = api::get(&param, "point");
+    let point_missing = point.is_undefined() || point.is_null();
+    let plot_height = app
+        .borrow()
+        .panes
+        .get(index)
+        .map(|pane| (pane.el.client_height() as f64 - RULER_TIME_SCALE_HEIGHT).max(0.0))
+        .unwrap_or(0.0);
+    let cursor_y = if time_missing || point_missing {
+        None
+    } else {
+        api::get(&point, "y")
+            .as_f64()
+            .filter(|y| y.is_finite() && *y >= 0.0 && *y <= plot_height)
+    };
+    let main = app
+        .borrow()
+        .panes
+        .get(index)
+        .and_then(|pane| pane.main.clone());
+    let cursor_price = cursor_y.and_then(|y| {
+        main.as_ref()
+            .and_then(|main| api::coordinate_to_price(main, y))
+    });
+    if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
+        if let Some(ruler) = pane.ruler.as_mut() {
+            ruler.cursor_y = cursor_y;
+            ruler.cursor_price = cursor_price;
+            ruler.dirty = true;
+        }
+    }
+    kick_ruler(&app, index);
+
+    if time_missing {
         if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
             pane.hover_bar = None;
         }
@@ -1670,11 +2008,7 @@ fn on_chart_click(app: Rc<RefCell<App>>, index: usize, param: JsValue) {
         (pane.main.clone(), pane.chart.clone())
     };
     let Some(main) = main else { return };
-    let price = api::call1(&main, "coordinateToPrice", &JsValue::from_f64(y));
-    let price_value = price.as_f64().unwrap_or(f64::NAN);
-    if !price_value.is_finite() {
-        return;
-    }
+    let Some(price_value) = api::coordinate_to_price(&main, y) else { return };
     let line = api::create_price_line(
         &main,
         &api::to_js(&json!({
@@ -1761,6 +2095,7 @@ fn apply_quote(app: &Rc<RefCell<App>>, quote: Quote) {
         el.set_text_content(Some(if starred { "★" } else { "☆" }));
     }
     paint_pane_head(app, index);
+    kick_ruler(app, index);
 }
 
 fn load_quote(app: Rc<RefCell<App>>, index: usize) {
@@ -1788,6 +2123,7 @@ fn load_quote(app: Rc<RefCell<App>>, index: usize) {
         } else {
             paint_pane_head(&app, index);
         }
+        kick_ruler(&app, index);
     });
 }
 
@@ -1852,6 +2188,10 @@ fn refresh_quotes(app: Rc<RefCell<App>>) {
                     apply_quote(&app, quote);
                 }
                 update_watch_quotes(&app);
+                let count = app.borrow().panes.len();
+                for index in 0..count {
+                    kick_ruler(&app, index);
+                }
             }
         }
         let app = app_next;
@@ -3183,6 +3523,7 @@ fn bind_mobile_shell(app: &Rc<RefCell<App>>) {
 
     let resize_app = app.clone();
     on(&window(), "resize", move |_event: web_sys::Event| {
+        sync_price_scale_mode(&resize_app);
         if crate::config::is_mobile_viewport() {
             let layout = resize_app.borrow().layout;
             if layout > 2 {

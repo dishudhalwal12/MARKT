@@ -6,7 +6,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{prelude::Closure, JsValue};
-use web_sys::HtmlElement;
+use web_sys::{HtmlCanvasElement, HtmlElement};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Symbol {
@@ -104,6 +104,32 @@ pub struct Bar {
     pub volume: f64,
 }
 
+pub struct Ruler {
+    pub canvas: HtmlCanvasElement,
+    pub cursor_y: Option<f64>,
+    pub cursor_price: Option<f64>,
+    pub display_y: Option<f64>,
+    pub live_y: Option<f64>,
+    pub dirty: bool,
+    pub looping: bool,
+    pub mobile: bool,
+}
+
+impl Ruler {
+    pub fn new(canvas: HtmlCanvasElement, mobile: bool) -> Self {
+        Self {
+            canvas,
+            cursor_y: None,
+            cursor_price: None,
+            display_y: None,
+            live_y: None,
+            dirty: true,
+            looping: false,
+            mobile,
+        }
+    }
+}
+
 pub struct Pane {
     pub el: HtmlElement,
     pub chart: JsValue,
@@ -119,6 +145,7 @@ pub struct Pane {
     pub quote: Option<Quote>,
     pub hover_bar: Option<Bar>,
     pub quote_last: i64,
+    pub ruler: Option<Ruler>,
     pub lines: Vec<JsValue>,
     pub paper_lines: Vec<JsValue>,
     pub _tick: Option<Closure<dyn FnMut(f64, i32) -> JsValue>>,
