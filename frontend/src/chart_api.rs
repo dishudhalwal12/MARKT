@@ -167,10 +167,6 @@ pub fn set_visible_range(chart: &JsValue, from: f64, to: f64) {
     call1(&chart_time_scale(chart), "setVisibleLogicalRange", &range.into());
 }
 
-pub fn fit_content(chart: &JsValue) {
-    call0(&chart_time_scale(chart), "fitContent");
-}
-
 pub fn scroll_to_realtime(chart: &JsValue) {
     call0(&chart_time_scale(chart), "scrollToRealTime");
 }

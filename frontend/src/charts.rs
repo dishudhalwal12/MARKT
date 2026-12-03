@@ -200,7 +200,15 @@ fn bars_from_ticks(app: &App, id: &str, spec: &IvSpec) -> Vec<Bar> {
                 }
             }
         }
-        out.push(Bar { time: key, open: tick.p, high: tick.p, low: tick.p, close: tick.p, volume: 0.0 });
+        // Open at the previous bar's close: the live feed samples slower than
+        // the bucket, so a bucket with a single sample would otherwise be a
+        // zero-height doji and no candle would be visible. A jump over a real
+        // gap keeps the sampled price as the open instead.
+        let open = match out.last() {
+            Some(last) if key > last.time && (key - last.time) / spec.sec <= 10 => last.close,
+            _ => tick.p,
+        };
+        out.push(Bar { time: key, open, high: tick.p.max(open), low: tick.p.min(open), close: tick.p, volume: 0.0 });
     }
     out
 }
@@ -1463,7 +1471,9 @@ fn apply_range(app: &Rc<RefCell<App>>, index: usize, range: &str, record: bool) 
         (pane.chart.clone(), pane.bars.clone())
     };
     if range == "Max" {
-        api::fit_content(&chart);
+        // `fitContent` pins the oldest bar to the left edge and half-cuts it at
+        // the right edge; keep the same margin the other ranges use.
+        api::set_visible_range(&chart, 0.0, bars.len() as f64 + 3.0);
         return;
     }
     let Some(last) = bars.last().map(|bar| bar.time) else { return };
@@ -1797,14 +1807,31 @@ fn poll_latest(app: Rc<RefCell<App>>, index: usize) {
             if let Some(last) = last {
                 let now = now_ms() / 1000;
                 if now - last.time < 300 && record_tick(&app, &symbol_id, now, last.close) {
-                    let bars = {
+                    let (bars, chart, before) = {
                         let state = app.borrow();
-                        bars_from_ticks(&state, &symbol_id, &plan.spec)
+                        let Some(pane) = state.panes.get(index) else { return };
+                        (
+                            bars_from_ticks(&state, &symbol_id, &plan.spec),
+                            pane.chart.clone(),
+                            pane.bars.len(),
+                        )
+                    };
+                    // Follow the newest bar only while the chart shows the whole
+                    // series; a zoomed or panned view is left alone.
+                    let following = {
+                        let range = api::visible_range(&chart);
+                        let from = api::get(&range, "from").as_f64().unwrap_or(0.0);
+                        let to = api::get(&range, "to").as_f64().unwrap_or(0.0);
+                        from <= 0.5 && to >= before as f64 - 1.0
                     };
                     if let Some(pane) = app.borrow_mut().panes.get_mut(index) {
                         pane.bars = bars;
                     }
                     paint_data(&app, index);
+                    if following {
+                        let range = app.borrow().range.clone();
+                        apply_range(&app, index, &range, false);
+                    }
                     paint_pane_head(&app, index);
                     paint_pane_note(&app, index);
                 }
