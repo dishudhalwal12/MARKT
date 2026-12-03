@@ -1,9 +1,12 @@
 # Rust server
 
-The full MARKT server: static file hosting, the `marketseasy.in` API
+The full MARKT server: document shells and stylesheets compiled into the
+binary (`src/web/`), the remaining browser assets, the `marketseasy.in` API
 proxy (including SSE), and the paper-trading engine backed by SQLite. The
 browser application is the Rust/WASM build in `frontend/`, served from
-`public/assets/wasm/`.
+`public/assets/wasm/`. The repository ships no `.html` or `.css` files; the
+markup and stylesheet bytes live in `src/web/` and are pinned by
+`web::tests::golden_bytes`.
 
 ## Build and run
 
@@ -40,8 +43,11 @@ original engine, so an existing account carries over.
 
 ## What is implemented
 
-- `/` and `/dashboard` static hosting, with the same MIME types, vendor
-  immutable caching, and security headers as the original server.
+- `/`, `/index.html`, `/dashboard`, and `/dashboard.html` served from the
+  `web` constants, plus `/assets/css/*.css`, with the same MIME types,
+  `no-cache` revalidation, and security headers as the original server.
+- The favicon, vendored Lightweight Charts, and compiled WASM from
+  `public/`, with vendor assets cached immutably.
 - `/api/health`.
 - `/api/paper/*`: bootstrap/account, SSE stream, orders (place/cancel/modify),
   reset, session report, charges, and tick.
