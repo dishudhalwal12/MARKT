@@ -39,10 +39,10 @@ mod tests {
     #[test]
     fn golden_bytes() {
         let expected: [(&str, &str, u64); 5] = [
-            ("index.html", INDEX_HTML, 0x55e1_20f0_3dfb_644d),
+            ("index.html", INDEX_HTML, 0xe1d2_8249_4942_4d0e),
             ("dashboard.html", DASHBOARD_HTML, 0x7b05_736b_8bd9_fc36),
             ("styles.css", STYLES_CSS, 0xda82_82db_a059_0745),
-            ("charts.css", CHARTS_CSS, 0xcdb3_ee64_060e_8b46),
+            ("charts.css", CHARTS_CSS, 0x1856_d6c5_6026_09d6),
             ("trade.css", TRADE_CSS, 0x8be3_66dc_2ebc_0634),
         ];
         for (name, body, digest) in expected {

@@ -14,7 +14,7 @@ web-sys = { version = "0.3", features = [
   "Window", "Document", "Element", "HtmlElement", "HtmlInputElement", "HtmlAnchorElement",
   "HtmlCanvasElement", "HtmlSelectElement", "CanvasRenderingContext2d", "Node", "NodeList", "DomTokenList", "CssStyleDeclaration", "DomRect",
   "Event", "EventTarget", "MouseEvent", "PointerEvent", "KeyboardEvent", "MessageEvent",
-  "EventSource", "Storage", "Location", "console", "Navigator",
+  "EventSource", "Storage", "Location", "console", "Navigator", "MediaQueryList",
   "Request", "RequestInit", "RequestMode", "Response", "Headers",
   "DocumentFragment", "Text", "Range"
 ] }

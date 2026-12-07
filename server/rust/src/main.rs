@@ -1,6 +1,7 @@
 //! MARKT local server: static frontend + reverse proxy for marketseasy.in
 //! + the paper-trading engine.
 
+mod orderflow;
 mod paper;
 mod web;
 
@@ -27,6 +28,7 @@ use hickory_resolver::{
     proto::xfer::Protocol,
     TokioResolver,
 };
+use orderflow::OrderFlowEngine;
 use paper::Paper;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::json;
@@ -38,6 +40,7 @@ const DEFAULT_UPSTREAM: &str = "https://marketseasy.in";
 #[derive(Clone)]
 struct AppState {
     client: reqwest::Client,
+    orderflow: OrderFlowEngine,
     paper: Paper,
     public: PathBuf,
     upstream: String,
@@ -46,6 +49,16 @@ struct AppState {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let public = find_public_dir()?;
+    let root = public.parent().unwrap_or_else(|| Path::new("."));
+    load_dotenv(&root.join(".env"));
+    if let Ok(cwd) = env::current_dir() {
+        let cwd_env = cwd.join(".env");
+        if cwd_env != root.join(".env") {
+            load_dotenv(&cwd_env);
+        }
+    }
+
     let port = env::args()
         .nth(1)
         .or_else(|| env::var("PORT").ok())
@@ -56,8 +69,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("Invalid HOST `{host}`; using 127.0.0.1.");
         IpAddr::V4(Ipv4Addr::LOCALHOST)
     });
-    let public = find_public_dir()?;
-    let root = public.parent().unwrap_or_else(|| Path::new("."));
     let data_dir = env::var("MARKT_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| root.join("data"));
@@ -93,8 +104,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    let orderflow = OrderFlowEngine::start(client.clone());
     let state = AppState {
         client,
+        orderflow,
         paper,
         public,
         upstream,
@@ -169,6 +182,12 @@ async fn api(State(state): State<AppState>, req: Request) -> Response<Body> {
     }
     if path.starts_with("/api/paper/") {
         return state.paper.handle(req).await;
+    }
+    if path == "/api/orderflow/status" {
+        return state.orderflow.handle_status().await;
+    }
+    if path == "/api/orderflow/stream" {
+        return state.orderflow.handle_stream(req).await;
     }
     proxy(&state.client, &state.upstream, req).await
 }
@@ -568,4 +587,58 @@ fn find_public_dir() -> Result<PathBuf, IoError> {
         ErrorKind::NotFound,
         "could not find public/ (set MARKT_PUBLIC_DIR to the MARKT public directory)",
     ))
+}
+
+fn load_dotenv(path: &Path) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    for line in text.lines() {
+        if let Some((key, val)) = parse_dotenv_line(line) {
+            if env::var_os(key).is_none() && !val.is_empty() {
+                env::set_var(key, val);
+            }
+        }
+    }
+}
+
+fn parse_dotenv_line(raw: &str) -> Option<(&str, &str)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let body = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim_start();
+    let (key, val) = body.split_once('=')?;
+    let key = key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let val = val.trim();
+    let val = if (val.starts_with('"') && val.ends_with('"') && val.len() >= 2)
+        || (val.starts_with('\'') && val.ends_with('\'') && val.len() >= 2)
+    {
+        &val[1..val.len() - 1]
+    } else {
+        val
+    };
+    Some((key, val))
+}
+
+#[cfg(test)]
+mod dotenv_tests {
+    use super::parse_dotenv_line;
+
+    #[test]
+    fn parses_standard_and_exported_dotenv_lines() {
+        assert_eq!(parse_dotenv_line("# comment"), None);
+        assert_eq!(parse_dotenv_line("UPSTOX_ACCESS_TOKEN="), Some(("UPSTOX_ACCESS_TOKEN", "")));
+        assert_eq!(
+            parse_dotenv_line("UPSTOX_ACCESS_TOKEN=\"abc.123\""),
+            Some(("UPSTOX_ACCESS_TOKEN", "abc.123"))
+        );
+        assert_eq!(
+            parse_dotenv_line("export UPSTOX_DEPTH_MODE='full_d30'"),
+            Some(("UPSTOX_DEPTH_MODE", "full_d30"))
+        );
+    }
 }
