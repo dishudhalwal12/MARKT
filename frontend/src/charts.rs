@@ -268,6 +268,7 @@ pub fn init() {
     bind_keyboard(&app);
     bind_watch_list(&app);
     crate::trade::init(&app);
+    crate::orderflow::init(&app);
 
     build_ticker();
     connect_live(&app);
@@ -828,6 +829,7 @@ fn set_active(app: &Rc<RefCell<App>>, index: usize) {
     if should_load {
         load_quote(app.clone(), index);
     }
+    crate::orderflow::sync(app);
 }
 
 fn paint_pane_head(app: &Rc<RefCell<App>>, index: usize) {
@@ -1984,6 +1986,11 @@ fn toggle_mine(app: &Rc<RefCell<App>>, id: &str) {
     }
 }
 
+pub(crate) fn switch_active_symbol(app: &Rc<RefCell<App>>, meta: Symbol) {
+    let active = app.borrow().active;
+    set_pane_symbol(app, active, meta);
+}
+
 fn set_pane_symbol(app: &Rc<RefCell<App>>, index: usize, meta: Symbol) {
     {
         let mut state = app.borrow_mut();
@@ -2528,6 +2535,7 @@ fn set_iv(app: &Rc<RefCell<App>>, iv: &str, from_menu: bool) {
     if from_menu {
         hide("#ivMenu");
     }
+    crate::orderflow::sync(app);
 }
 
 fn bind_ranges(app: &Rc<RefCell<App>>) {

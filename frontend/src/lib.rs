@@ -1,6 +1,7 @@
 mod chart_api;
 mod charts;
 mod dashboard;
+mod orderflow;
 mod state;
 mod trade;
 mod util;

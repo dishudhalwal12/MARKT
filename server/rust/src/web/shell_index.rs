@@ -120,6 +120,7 @@ pub const INDEX_HTML: &str = r##"<!doctype html>
       <button class="tb ghost" disabled title="Upstream gates this behind a signed-in plan">✦ Analyze</button>
       <button class="tb ghost" disabled title="Needs an account upstream">Alert</button>
       <button class="tb ghost" disabled title="Not built yet">Replay</button>
+      <button class="tb of-btn hidden" id="ofBtn" title="Live Order Flow &amp; DOM (Desktop only)"><span class="of-dot"></span>Order Flow</button>
 
       <div class="grow"></div>
 
