@@ -237,6 +237,37 @@ struct Spec {
     price_lines: Vec<Value>,
 }
 
+fn initial_symbol_from_query() -> Option<Symbol> {
+    let search = window().location().search().ok()?;
+    let query = search.strip_prefix('?').unwrap_or(&search);
+    let mut symbol_id = None;
+    let mut ticker = None;
+    for pair in query.split('&') {
+        let Some((k, v)) = pair.split_once('=') else { continue };
+        let val = js_sys::decode_uri_component(v)
+            .ok()
+            .and_then(|s| s.as_string())
+            .unwrap_or_else(|| v.to_string());
+        if k == "symbol" && !val.trim().is_empty() {
+            symbol_id = Some(val.trim().to_string());
+        } else if k == "ticker" && !val.trim().is_empty() {
+            ticker = Some(val.trim().to_string());
+        }
+    }
+    let id = symbol_id?;
+    let tk = ticker.unwrap_or_else(|| id.split('|').last().unwrap_or(&id).to_string());
+    let ex = if id.contains("BSE_") {
+        "BSE"
+    } else if id.contains("MCX_") {
+        "MCX"
+    } else if id.contains("NSE_") {
+        "NSE"
+    } else {
+        ""
+    };
+    Some(Symbol::new(&id, &tk, &tk, ex))
+}
+
 pub fn init() {
     let app = Rc::new(RefCell::new(App::new()));
     install(app.clone());
@@ -254,7 +285,8 @@ pub fn init() {
     if let Some(grid) = qs("#chartsGrid") {
         let _ = grid.set_class_name("charts-grid layout-1");
     }
-    create_pane(&app, default_symbol());
+    let initial_sym = initial_symbol_from_query().unwrap_or_else(default_symbol);
+    create_pane(&app, initial_sym);
     load_bars(app.clone(), 0, false);
     set_active(&app, 0);
 

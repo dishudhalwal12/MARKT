@@ -28,6 +28,12 @@ pub const INDEX_HTML: &str = r##"<!doctype html>
   <div class="page-head">
     <a class="wordmark" href="/">MARKT</a>
     <h1>Live Charts</h1>
+    <nav class="site-nav" aria-label="Primary">
+      <a href="/" class="on">Live Charts</a>
+      <a href="/dashboard.html">Markets</a>
+      <a href="/ipo">IPO</a>
+      <a href="/news">News</a>
+    </nav>
     <div class="cat-pills" id="cats">
       <button data-cat="popular" class="on">Popular</button>
       <button data-cat="indices">Indices</button>
@@ -244,6 +250,11 @@ pub const INDEX_HTML: &str = r##"<!doctype html>
             <div><div class="tk-sym" id="tkSym">—</div><div class="tk-name" id="tkName">Choose a chart symbol</div></div>
             <div class="tk-ltp" id="tkLtp">—<small>last</small></div>
           </div>
+          <div class="tk-exec" id="tkExec">
+            <button data-exec="paper" class="on">Local Paper</button>
+            <button data-exec="sandbox">Upstox Sandbox</button>
+          </div>
+          <div class="tk-sbx-status hidden" id="tkSbxStatus"></div>
           <div class="tk-side" id="tkSide">
             <button data-side="BUY" class="buy on">Buy</button>
             <button data-side="SELL" class="sell">Sell</button>

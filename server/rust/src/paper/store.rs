@@ -134,6 +134,9 @@ pub struct OrderRow {
     pub charges: f64,
     pub realized: f64,
     pub simulated: bool,
+    pub source: String,
+    pub external_order_id: Option<String>,
+    pub latency_ms: Option<i64>,
 }
 
 impl OrderRow {
@@ -160,6 +163,9 @@ impl OrderRow {
             "charges": self.charges,
             "realized": self.realized,
             "simulated": self.simulated,
+            "source": self.source,
+            "external_order_id": self.external_order_id,
+            "latency_ms": self.latency_ms,
         })
     }
 }
@@ -238,6 +244,7 @@ impl Store {
         }
         let db = Connection::open(path)?;
         db.execute_batch(SCHEMA)?;
+        ensure_order_columns(&db)?;
         Ok(Self { db: Arc::new(Mutex::new(db)) })
     }
 
@@ -295,8 +302,9 @@ impl Store {
         conn.execute(
             "INSERT INTO orders
              (id, ts, updated_ts, day, symbol_id, ticker, name, exchange, side, qty, type, product,
-              price, trigger, status, reason, margin_est, avg_fill, charges, realized, simulated)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              price, trigger, status, reason, margin_est, avg_fill, charges, realized, simulated,
+              source, external_order_id, latency_ms)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 order.id,
                 order.ts,
@@ -319,6 +327,9 @@ impl Store {
                 order.charges,
                 order.realized,
                 if order.simulated { 1 } else { 0 },
+                order.source,
+                order.external_order_id,
+                order.latency_ms,
             ],
         )?;
         Ok(())
@@ -375,6 +386,16 @@ impl Store {
         let conn = self.conn();
         conn.query_row("SELECT * FROM orders WHERE id = ?", params![id], map_order)
             .optional()
+    }
+
+    pub fn order_by_any_id(&self, id: &str) -> rusqlite::Result<Option<OrderRow>> {
+        let conn = self.conn();
+        conn.query_row(
+            "SELECT * FROM orders WHERE id = ? OR external_order_id = ? ORDER BY ts DESC LIMIT 1",
+            params![id, id],
+            map_order,
+        )
+        .optional()
     }
 
     pub fn orders(&self, day: Option<&str>, limit: i64) -> rusqlite::Result<Vec<OrderRow>> {
@@ -621,7 +642,37 @@ fn map_order(row: &Row<'_>) -> rusqlite::Result<OrderRow> {
         charges: row.get("charges")?,
         realized: row.get("realized")?,
         simulated: row.get::<_, i64>("simulated")? != 0,
+        source: row
+            .get::<_, Option<String>>("source")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "local_paper".into()),
+        external_order_id: row
+            .get::<_, Option<String>>("external_order_id")
+            .ok()
+            .flatten(),
+        latency_ms: row.get::<_, Option<i64>>("latency_ms").ok().flatten(),
     })
+}
+
+fn ensure_order_columns(db: &Connection) -> rusqlite::Result<()> {
+    let mut existing = Vec::new();
+    let mut stmt = db.prepare("PRAGMA table_info(orders)")?;
+    let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    for col in cols {
+        existing.push(col?);
+    }
+    drop(stmt);
+    for (name, ddl) in [
+        ("source", "ALTER TABLE orders ADD COLUMN source TEXT NOT NULL DEFAULT 'local_paper'"),
+        ("external_order_id", "ALTER TABLE orders ADD COLUMN external_order_id TEXT"),
+        ("latency_ms", "ALTER TABLE orders ADD COLUMN latency_ms INTEGER"),
+    ] {
+        if !existing.iter().any(|col| col == name) {
+            db.execute(ddl, [])?;
+        }
+    }
+    Ok(())
 }
 
 fn map_trade(row: &Row<'_>) -> rusqlite::Result<TradeRow> {

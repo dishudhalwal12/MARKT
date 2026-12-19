@@ -36,7 +36,8 @@ pub const DASHBOARD_HTML: &str = r##"<!doctype html>
       <a href="#/" data-tab="markets">Markets</a>
       <a href="#/option-chain" data-tab="chain">Option Chain</a>
       <a href="#/oi" data-tab="oi">OI Tracker</a>
-      <a href="#/news" data-tab="news">News</a>
+      <a href="/ipo" data-tab="ipo">IPO</a>
+      <a href="/news" data-tab="news">News</a>
     </nav>
     <label class="search">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>

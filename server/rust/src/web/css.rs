@@ -538,6 +538,85 @@ body.charts-body{
 .of-trow.big.sell{background:rgba(255,69,58,.12)}
 .of-big-tag{font-size:7.5px;font-weight:800;letter-spacing:.06em;padding:0 3px;border-radius:3px;background:rgba(245,245,247,.18);color:var(--txt)}
 .of-empty{padding:14px 10px;text-align:center;font-size:10px;color:var(--dim2)}
+
+/* ---------------------------------------------------------------- shared top nav + IPO & News terminals */
+.site-nav{display:flex;gap:2px;border:1px solid var(--line);border-radius:8px;padding:2px;flex:0 0 auto}
+.site-nav a{padding:4px 9px;border-radius:6px;font-size:11px;color:var(--dim);white-space:nowrap}
+.site-nav a:hover:not(.on){color:var(--txt)}
+.site-nav a.on{background:var(--txt);color:#000;font-weight:600}
+
+body.term-body{margin:0;background:#000;color:var(--txt);min-height:100vh;display:flex;flex-direction:column;font:13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Inter,sans-serif;-webkit-font-smoothing:antialiased}
+.term-body *{box-sizing:border-box}
+.term-body a{color:inherit;text-decoration:none}
+.term-body button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;padding:0}
+.term-main{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 12px 16px;max-width:1780px;margin:0 auto;width:100%}
+.term-card{flex:1;min-height:0;display:flex;flex-direction:column;background:#000;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.term-bar{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.03);flex-wrap:wrap}
+.term-bar .grow{flex:1}
+.term-meta{font-size:11px;color:var(--dim);white-space:nowrap}
+.term-status-msg{padding:11px 14px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.03);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--dim)}
+.term-status-msg.err{color:var(--red)}
+.term-empty{padding:32px 16px;text-align:center;font-size:12px;color:var(--dim2)}
+
+.term-split{flex:1;min-height:0;display:flex;align-items:stretch}
+.term-table-wrap{flex:1;min-width:0;overflow:auto;scrollbar-width:thin}
+.term-table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+.term-table th{position:sticky;top:0;z-index:2;background:#050505;text-align:left;color:var(--dim2);font-weight:600;font-size:10px;letter-spacing:.08em;text-transform:uppercase;padding:9px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+.term-table th.num,.term-table td.num{text-align:right}
+.term-table td{padding:9px 12px;border-bottom:1px solid rgba(245,245,247,.06);vertical-align:middle;white-space:nowrap}
+.term-table tbody tr{cursor:pointer;transition:background .1s ease}
+.term-table tbody tr:hover{background:rgba(255,255,255,.035)}
+.term-table tbody tr.sel{background:rgba(245,245,247,.08)}
+.ipo-co{font-weight:600;color:var(--txt);max-width:280px;overflow:hidden;text-overflow:ellipsis}
+.ipo-sym{font-size:10.5px;color:var(--dim);margin-top:1px}
+.term-tag{display:inline-block;font-size:9.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding:2px 6px;border:1px solid var(--line);border-radius:4px;color:var(--dim)}
+.term-tag.open{color:var(--txt);border-color:var(--line2)}
+.term-tag.listed{color:var(--dim)}
+
+.term-drawer{width:390px;flex:0 0 390px;border-left:1px solid var(--line);background:rgba(255,255,255,.025);display:flex;flex-direction:column;min-height:0}
+.term-drawer.hidden{display:none!important}
+.drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);background:#000}
+.drawer-title{font-size:14px;font-weight:700;color:var(--txt);line-height:1.3}
+.drawer-sub{font-size:11px;color:var(--dim);margin-top:2px}
+.drawer-close{font-size:14px;color:var(--dim2);padding:2px 6px}
+.drawer-close:hover{color:var(--txt)}
+.drawer-body{flex:1;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:14px}
+.drawer-kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.drawer-kpi{border:1px solid var(--line);border-radius:7px;padding:8px 10px;background:#000}
+.drawer-kpi span{display:block;font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim2)}
+.drawer-kpi b{display:block;font-size:13px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
+.drawer-sec h3{margin:0 0 6px;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim2);font-weight:700}
+.drawer-kv{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid rgba(245,245,247,.06);font-size:11.5px;font-variant-numeric:tabular-nums}
+.drawer-kv span{color:var(--dim)}
+.drawer-kv b{color:var(--txt);font-weight:600;text-align:right}
+.drawer-links{display:flex;gap:8px;flex-wrap:wrap}
+.drawer-link{padding:5px 10px;border:1px solid var(--line2);border-radius:6px;font-size:11px;color:var(--txt)}
+.drawer-link:hover{background:rgba(255,255,255,.07)}
+
+/* news feed */
+.news-search{min-width:220px}
+.news-search input{width:170px;text-transform:none;font-weight:500}
+.news-feed{display:flex;flex-direction:column}
+.news-row{display:flex;gap:16px;align-items:flex-start;padding:13px 16px;border-bottom:1px solid rgba(245,245,247,.07);transition:background .1s ease}
+.news-row:hover{background:rgba(255,255,255,.03)}
+.news-row:last-child{border-bottom:none}
+.news-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.news-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--dim)}
+.news-tk{font-size:10px;font-weight:700;letter-spacing:.05em;padding:1.5px 6px;border:1px solid var(--line2);border-radius:4px;color:var(--txt);background:#000}
+.news-tk:hover{background:var(--txt);color:#000;border-color:var(--txt)}
+.news-head{font-size:14px;font-weight:600;line-height:1.38;color:var(--txt)}
+.news-head:hover{text-decoration:underline}
+.news-sum{font-size:12px;line-height:1.5;color:rgba(245,245,247,.62);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.news-thumb{width:108px;height:66px;object-fit:cover;border-radius:6px;border:1px solid var(--line);flex:0 0 auto;background:#090909}
+@media(max-width:900px){
+  .term-split{flex-direction:column}
+  .term-drawer{width:100%;flex:0 0 auto;border-left:none;border-top:1px solid var(--line)}
+  .news-thumb{display:none}
+}
+@media(max-width:760px){
+  .site-nav{max-width:100%;overflow-x:auto;scrollbar-width:none}
+  .site-nav::-webkit-scrollbar{display:none}
+}
 "##;
 
 /// Paper-trading dock.
@@ -597,6 +676,16 @@ pub const TRADE_CSS: &str = r##"/* MARKT — paper-trading dock (four-colour OLE
 .tk-name{font-size:9.5px;color:var(--dim2);max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tk-ltp{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
 .tk-ltp small{display:block;font-size:8.5px;color:var(--dim2);font-weight:500;letter-spacing:.08em;text-transform:uppercase;text-align:right}
+.tk-exec{display:grid;grid-template-columns:1fr 1fr;gap:3px;border:1px solid var(--line);border-radius:6px;padding:2px;background:#000}
+.tk-exec button{padding:4px 6px;border-radius:4px;font-size:9.5px;font-weight:600;letter-spacing:.03em;color:var(--dim);text-align:center}
+.tk-exec button:hover:not(.on){color:var(--txt)}
+.tk-exec button.on{background:var(--txt);color:#000}
+.tk-sbx-status{display:flex;align-items:center;gap:6px;font-size:9.5px;color:var(--dim);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.tk-sbx-status.hidden{display:none!important}
+.tk-sbx-status .dot{width:6px;height:6px;border-radius:50%;background:var(--green);flex:0 0 auto}
+.tk-sbx-status.err .dot{background:var(--red)}
+.tk-sbx-status.err{color:var(--red)}
+.ttable .act-row{display:inline-flex;gap:4px;align-items:center}
 .tk-side{display:grid;grid-template-columns:1fr 1fr;gap:4px}
 .tk-side button{padding:6px;border-radius:5px;border:1px solid var(--line);color:var(--dim);font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
 .tk-side button.buy.on{background:var(--green);border-color:var(--green);color:#000}

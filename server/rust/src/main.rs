@@ -3,6 +3,7 @@
 
 mod orderflow;
 mod paper;
+mod upstox_api;
 mod web;
 
 use std::{
@@ -30,6 +31,7 @@ use hickory_resolver::{
 };
 use orderflow::OrderFlowEngine;
 use paper::Paper;
+use upstox_api::UpstoxApi;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::json;
 
@@ -41,6 +43,7 @@ const DEFAULT_UPSTREAM: &str = "https://marketseasy.in";
 struct AppState {
     client: reqwest::Client,
     orderflow: OrderFlowEngine,
+    upstox: UpstoxApi,
     paper: Paper,
     public: PathBuf,
     upstream: String,
@@ -105,9 +108,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let orderflow = OrderFlowEngine::start(client.clone());
+    let upstox = UpstoxApi::from_env(client.clone(), paper.clone());
     let state = AppState {
         client,
         orderflow,
+        upstox,
         paper,
         public,
         upstream,
@@ -118,6 +123,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/index.html", any(web_index))
         .route("/dashboard", any(web_dashboard))
         .route("/dashboard.html", any(web_dashboard))
+        .route("/ipo", any(web_ipo))
+        .route("/ipo.html", any(web_ipo))
+        .route("/news", any(web_news))
+        .route("/news.html", any(web_news))
         .route("/assets/css/styles.css", any(web_styles_css))
         .route("/assets/css/charts.css", any(web_charts_css))
         .route("/assets/css/trade.css", any(web_trade_css))
@@ -188,6 +197,12 @@ async fn api(State(state): State<AppState>, req: Request) -> Response<Body> {
     }
     if path == "/api/orderflow/stream" {
         return state.orderflow.handle_stream(req).await;
+    }
+    if path.starts_with("/api/upstox/") {
+        return state.upstox.handle_upstox(req).await;
+    }
+    if path.starts_with("/api/sandbox/") {
+        return state.upstox.handle_sandbox(req).await;
     }
     proxy(&state.client, &state.upstream, req).await
 }
@@ -291,6 +306,14 @@ async fn web_index(req: Request) -> Response<Body> {
 
 async fn web_dashboard(req: Request) -> Response<Body> {
     compiled_response(&req, web::DASHBOARD_HTML, web::HTML_TYPE)
+}
+
+async fn web_ipo(req: Request) -> Response<Body> {
+    compiled_response(&req, web::IPO_HTML, web::HTML_TYPE)
+}
+
+async fn web_news(req: Request) -> Response<Body> {
+    compiled_response(&req, web::NEWS_HTML, web::HTML_TYPE)
 }
 
 async fn web_styles_css(req: Request) -> Response<Body> {

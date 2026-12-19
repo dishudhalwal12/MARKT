@@ -10,6 +10,7 @@ use crate::{chart_api as api, state::*, util, util::*};
 
 pub fn init(app: &Rc<RefCell<App>>) {
     wire(app);
+    load_sandbox_status(app.clone());
     if util::window()
         .location()
         .search()
@@ -18,6 +19,15 @@ pub fn init(app: &Rc<RefCell<App>>) {
     {
         open_dock(app, "positions");
     }
+}
+
+fn load_sandbox_status(app: Rc<RefCell<App>>) {
+    spawn_local(async move {
+        let val = api("/api/sandbox/status", "GET", None).await;
+        let configured = val.get("configured").and_then(Value::as_bool).unwrap_or(false);
+        app.borrow_mut().sandbox_configured = Some(configured);
+        render_ticket(&app);
+    });
 }
 
 fn active_meta(app: &Rc<RefCell<App>>) -> Option<Symbol> {
@@ -301,6 +311,9 @@ fn orders_html(state: &App) -> String {
         let reason = row.get("reason").and_then(Value::as_str).unwrap_or("");
         let qty = row.get("qty").and_then(Value::as_i64).unwrap_or(0);
         let simulated = row.get("simulated").and_then(Value::as_bool).unwrap_or(false);
+        let source = row.get("source").and_then(Value::as_str).unwrap_or("local_paper");
+        let ext_id = row.get("external_order_id").and_then(Value::as_str).unwrap_or("");
+        let latency_ms = row.get("latency_ms").and_then(Value::as_i64);
         let ts = row.get("ts").and_then(Value::as_i64).unwrap_or(0);
         let price = row
             .get("avg_fill")
@@ -316,12 +329,40 @@ fn orders_html(state: &App) -> String {
         } else {
             "—".into()
         };
+        let is_sbx = source == "upstox_sandbox";
+        let sbx_sub = if is_sbx {
+            let lat = latency_ms.map(|ms| format!(" · {ms} ms")).unwrap_or_default();
+            let oid = if ext_id.is_empty() { String::new() } else { format!(" · #{ext_id}") };
+            format!(" · SANDBOX{oid}{lat}")
+        } else if simulated {
+            " · sim".into()
+        } else {
+            String::new()
+        };
+        let act_html = if status == "OPEN" {
+            let mod_btn = if is_sbx && (order_type == "LIMIT" || order_type == "SL") {
+                format!(
+                    r#"<button data-mod="{}" data-src="{}">Modify</button>"#,
+                    esc(id),
+                    esc(source)
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                r#"<span class="act-row">{mod_btn}<button data-cancel="{}" data-src="{}">Cancel</button></span>"#,
+                esc(id),
+                esc(source)
+            )
+        } else {
+            String::new()
+        };
         html.push_str(&format!(
             r#"<tr><td class="sub">{}</td><td><div class="tk">{}</div><div class="sub">{}{}</div></td><td><span class="tag {}">{}</span></td><td>{}</td><td class="num">{}</td><td class="num">{}</td><td><span class="tag {}">{}</span>{}</td><td class="act">{}</td></tr>"#,
             fmt_time(ts),
             esc(ticker),
             esc(product),
-            if simulated { " · sim" } else { "" },
+            esc(&sbx_sub),
             if side == "BUY" { "buy" } else { "sell" },
             side,
             esc(order_type),
@@ -330,7 +371,7 @@ fn orders_html(state: &App) -> String {
             status.to_lowercase(),
             status,
             if reason.is_empty() { String::new() } else { format!(r#"<div class="sub">{}</div>"#, esc(reason)) },
-            if status == "OPEN" { format!(r#"<button data-cancel="{}">Cancel</button>"#, esc(id)) } else { String::new() }
+            act_html
         ));
     }
     html.push_str("</tbody></table>");
@@ -563,6 +604,14 @@ fn render_ticket(app: &Rc<RefCell<App>>) {
         set_html("#tkLtp", "—<small>last</small>");
     }
 
+    for button in qsa("#tkExec button") {
+        let Some(mode) = dataset(&button, "exec") else { continue };
+        let app = app.clone();
+        on_click(&button, move |_event| {
+            app.borrow_mut().exec_mode = mode.clone();
+            render_ticket(&app);
+        });
+    }
     for button in qsa("#tkSide button") {
         let on = dataset(&button, "side").as_deref() == Some(side.as_str());
         toggle_el_class(&button, "on", on);
@@ -620,8 +669,32 @@ fn render_ticket(app: &Rc<RefCell<App>>) {
         ),
     );
 
+    let (exec_mode, sbx_ok) = {
+        let state = app.borrow();
+        (state.exec_mode.clone(), state.sandbox_configured)
+    };
+    let is_sandbox = exec_mode == "sandbox";
+    for btn in qsa("#tkExec button") {
+        let on = dataset(&btn, "exec").as_deref() == Some(exec_mode.as_str());
+        toggle_el_class(&btn, "on", on);
+    }
+    if is_sandbox {
+        show("#tkSbxStatus");
+        let configured = sbx_ok.unwrap_or(false);
+        if let Some(el) = by_id("tkSbxStatus") {
+            let _ = el.set_class_name(if configured { "tk-sbx-status" } else { "tk-sbx-status err" });
+            el.set_inner_html(if configured {
+                r#"<span class="dot"></span><span>Sandbox Ready · api-sandbox.upstox.com/v3</span>"#
+            } else {
+                r#"<span class="dot"></span><span>Set UPSTOX_SANDBOX_TOKEN in .env</span>"#
+            });
+        }
+    } else {
+        hide("#tkSbxStatus");
+    }
+
     let equity = meta.as_ref().map(|meta| is_equity(&meta.id)).unwrap_or(false);
-    let can_trade = meta.is_some() && equity && !app.borrow().paper_busy;
+    let can_trade = meta.is_some() && equity && !app.borrow().paper_busy && (!is_sandbox || sbx_ok.unwrap_or(false));
     if let Some(place) = by_id("tkPlace") {
         if can_trade {
             let _ = place.remove_attribute("disabled");
@@ -632,7 +705,14 @@ fn render_ticket(app: &Rc<RefCell<App>>) {
         place.set_text_content(Some(
             &meta
                 .as_ref()
-                .map(|meta| format!("{} {}", if side == "BUY" { "Buy" } else { "Sell" }, meta.ticker))
+                .map(|meta| {
+                    let verb = if side == "BUY" { "Buy" } else { "Sell" };
+                    if is_sandbox {
+                        format!("Sandbox {verb} {}", meta.ticker)
+                    } else {
+                        format!("{verb} {}", meta.ticker)
+                    }
+                })
                 .unwrap_or_else(|| "Buy".into()),
         ));
     }
@@ -640,6 +720,10 @@ fn render_ticket(app: &Rc<RefCell<App>>) {
         "Open a chart symbol to trade it.".to_string()
     } else if !equity {
         "Cash equity only in v1. Indices and F&O are not supported.".to_string()
+    } else if is_sandbox && !sbx_ok.unwrap_or(false) {
+        "Upstox Sandbox requires UPSTOX_SANDBOX_TOKEN in .env.".to_string()
+    } else if is_sandbox {
+        "Routed to Upstox Sandbox V3 + tracked in local paper portfolio. Zero real money.".to_string()
     } else if product == "CNC" && side == "SELL" {
         "Delivery sell uses your holdings; shorting needs MIS.".to_string()
     } else if !app
@@ -656,7 +740,7 @@ fn render_ticket(app: &Rc<RefCell<App>>) {
         "Simulated cash equity. No real orders are sent.".to_string()
     };
     set_text("#tkNote", &note);
-    toggle_class("#tkNote", "warn", meta.is_some() && !equity);
+    toggle_class("#tkNote", "warn", (meta.is_some() && !equity) || (is_sandbox && !sbx_ok.unwrap_or(false)));
 
     estimate_charges(app.clone());
 }
@@ -774,18 +858,23 @@ fn place(app: Rc<RefCell<App>>) {
     if let Some(trigger) = trigger.filter(|value| *value > 0.0) {
         body["trigger"] = json!(trigger);
     }
+    let endpoint = if app.borrow().exec_mode == "sandbox" {
+        "/api/sandbox/orders"
+    } else {
+        "/api/paper/orders"
+    };
     spawn_local(async move {
-        let out = api("/api/paper/orders", "POST", Some(&body)).await;
+        let out = api(endpoint, "POST", Some(&body)).await;
         app.borrow_mut().paper_busy = false;
         if out.get("error").is_some() {
-            toast(
-                out.get("message")
-                    .or_else(|| out.get("error"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("Order rejected"),
-                "bad",
-            );
-            render_ticket(&app);
+            let err_msg = out
+                .get("message")
+                .or_else(|| out.get("error"))
+                .and_then(Value::as_str)
+                .unwrap_or("Order rejected");
+            set_text("#tkNote", err_msg);
+            toggle_class("#tkNote", "warn", true);
+            toast(err_msg, "bad");
             return;
         }
         if let Some(paper) = out.get("paper") {
@@ -801,8 +890,15 @@ fn place(app: Rc<RefCell<App>>) {
             let suffix = fill
                 .map(|price| format!(" @ {}", nf(Some(price), 2)))
                 .unwrap_or_default();
+            let sbx_tag = if let Some(upx) = out.get("upstox") {
+                let oid = upx.get("order_id").and_then(Value::as_str).unwrap_or("");
+                let lat = upx.get("latency_ms").and_then(Value::as_i64).map(|ms| format!(" ({ms} ms)")).unwrap_or_default();
+                format!(" · SBX #{oid}{lat}")
+            } else {
+                String::new()
+            };
             toast(
-                &format!("{side} {qty} {ticker} · {status}{suffix}"),
+                &format!("{side} {qty} {ticker} · {status}{suffix}{sbx_tag}"),
                 if status == "FILLED" { "good" } else { "" },
             );
         }
@@ -1083,6 +1179,14 @@ fn wire(app: &Rc<RefCell<App>>) {
             }
         });
     }
+    for button in qsa("#tkExec button") {
+        let Some(mode) = dataset(&button, "exec") else { continue };
+        let app = app.clone();
+        on_click(&button, move |_event| {
+            app.borrow_mut().exec_mode = mode.clone();
+            render_ticket(&app);
+        });
+    }
     for button in qsa("#tkSide button") {
         let Some(side) = dataset(&button, "side") else { continue };
         let app = app.clone();
@@ -1149,11 +1253,54 @@ fn wire(app: &Rc<RefCell<App>>) {
                 session_report(app.clone());
                 return;
             }
-            if let Ok(Some(button)) = target.closest("[data-cancel]") {
-                let Some(id) = dataset(&button, "cancel") else { return };
+            if let Ok(Some(button)) = target.closest("[data-mod]") {
+                let Some(id) = dataset(&button, "mod") else { return };
+                let Some(new_price) = util::window()
+                    .prompt_with_message("Enter new limit price:")
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .filter(|p| *p > 0.0)
+                else {
+                    return;
+                };
                 let app = app.clone();
                 spawn_local(async move {
-                    let out = api(&format!("/api/paper/orders/{}", encode(&id)), "DELETE", Some(&json!({}))).await;
+                    let out = api(
+                        &format!("/api/sandbox/orders/{}", encode(&id)),
+                        "PUT",
+                        Some(&json!({ "price": new_price })),
+                    )
+                    .await;
+                    if out.get("error").is_some() {
+                        toast(
+                            out.get("message")
+                                .or_else(|| out.get("error"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("Modify failed"),
+                            "bad",
+                        );
+                        return;
+                    }
+                    if let Some(paper) = out.get("paper") {
+                        app.borrow_mut().paper = Some(paper.clone());
+                    }
+                    render_all(&app);
+                    toast("Sandbox order modified", "good");
+                });
+                return;
+            }
+            if let Ok(Some(button)) = target.closest("[data-cancel]") {
+                let Some(id) = dataset(&button, "cancel") else { return };
+                let is_sbx = dataset(&button, "src").as_deref() == Some("upstox_sandbox");
+                let app = app.clone();
+                spawn_local(async move {
+                    let url = if is_sbx {
+                        format!("/api/sandbox/orders/{}", encode(&id))
+                    } else {
+                        format!("/api/paper/orders/{}", encode(&id))
+                    };
+                    let out = api(&url, "DELETE", Some(&json!({}))).await;
                     if out.get("error").is_some() {
                         toast(out.get("message").or_else(|| out.get("error")).and_then(Value::as_str).unwrap_or("Cancel failed"), "bad");
                         return;
@@ -1162,7 +1309,7 @@ fn wire(app: &Rc<RefCell<App>>) {
                         app.borrow_mut().paper = Some(paper.clone());
                     }
                     render_all(&app);
-                    toast("Order cancelled", "");
+                    toast(if is_sbx { "Sandbox order cancelled" } else { "Order cancelled" }, "");
                 });
                 return;
             }

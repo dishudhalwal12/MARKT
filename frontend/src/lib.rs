@@ -1,6 +1,8 @@
 mod chart_api;
 mod charts;
 mod dashboard;
+mod ipo;
+mod news;
 mod orderflow;
 mod state;
 mod trade;
@@ -19,7 +21,11 @@ pub fn start() {
         .location()
         .pathname()
         .unwrap_or_else(|_| "/".into());
-    if path.contains("dashboard") {
+    if path.starts_with("/ipo") {
+        ipo::init();
+    } else if path.starts_with("/news") {
+        news::init();
+    } else if path.contains("dashboard") {
         dashboard::init();
     } else {
         charts::init();

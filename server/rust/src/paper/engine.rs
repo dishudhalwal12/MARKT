@@ -90,6 +90,24 @@ struct Quote {
     at: Option<i64>,
 }
 
+#[derive(Clone, Debug)]
+pub struct ValidatedOrder {
+    pub symbol_id: String,
+    pub ticker: Option<String>,
+    pub name: Option<String>,
+    pub exchange: String,
+    pub side: String,
+    pub qty: i64,
+    pub order_type: String,
+    pub product: String,
+    pub price: Option<f64>,
+    pub trigger: Option<f64>,
+    pub margin_est: f64,
+    pub simulated: bool,
+    quote: Quote,
+    now: i64,
+}
+
 struct CachedQuote {
     quote: Quote,
     ts: i64,
@@ -682,8 +700,33 @@ impl Paper {
         json!({ "level": level, "xp": xp, "base": base, "next": next, "pct": pct })
     }
 
+    pub fn order_by_any_id(&self, id: &str) -> Result<Option<OrderRow>, ApiError> {
+        Ok(self.inner.store.order_by_any_id(id)?)
+    }
+
+    pub async fn precheck_order(&self, input: &Value) -> Result<ValidatedOrder, ApiError> {
+        self.validate_order(input).await
+    }
+
+    pub async fn record_external_order(
+        &self,
+        validated: ValidatedOrder,
+        source: &str,
+        external_order_id: Option<String>,
+        latency_ms: Option<i64>,
+    ) -> Result<Value, ApiError> {
+        self.execute_validated_order(validated, source, external_order_id, latency_ms)
+            .await
+    }
+
     // ------------------------------------------------------------------ orders
     pub async fn place_order(&self, input: &Value) -> Result<Value, ApiError> {
+        let validated = self.validate_order(input).await?;
+        self.execute_validated_order(validated, "local_paper", None, None)
+            .await
+    }
+
+    async fn validate_order(&self, input: &Value) -> Result<ValidatedOrder, ApiError> {
         let Some((exchange, _key)) = symbol_info(input.get("symbolId").and_then(Value::as_str).unwrap_or(""))
         else {
             return Err(ApiError::order_rejected(
@@ -817,42 +860,70 @@ impl Paper {
             )));
         }
 
-        let order = OrderRow {
-            id: uid("ord"),
-            ts: now,
-            updated_ts: now,
-            day: day_key(now),
-            symbol_id: symbol_id.clone(),
+        Ok(ValidatedOrder {
+            symbol_id,
             ticker: input.get("ticker").and_then(Value::as_str).map(str::to_string),
             name: input.get("name").and_then(Value::as_str).map(str::to_string),
-            exchange: Some(exchange.clone()),
-            side: side.clone(),
+            exchange,
+            side,
             qty,
-            order_type: order_type.clone(),
-            product: product.clone(),
+            order_type,
+            product,
             price,
             trigger,
+            margin_est,
+            simulated,
+            quote,
+            now,
+        })
+    }
+
+    async fn execute_validated_order(
+        &self,
+        validated: ValidatedOrder,
+        source: &str,
+        external_order_id: Option<String>,
+        latency_ms: Option<i64>,
+    ) -> Result<Value, ApiError> {
+        let order = OrderRow {
+            id: uid("ord"),
+            ts: validated.now,
+            updated_ts: validated.now,
+            day: day_key(validated.now),
+            symbol_id: validated.symbol_id,
+            ticker: validated.ticker,
+            name: validated.name,
+            exchange: Some(validated.exchange),
+            side: validated.side,
+            qty: validated.qty,
+            order_type: validated.order_type.clone(),
+            product: validated.product,
+            price: validated.price,
+            trigger: validated.trigger,
             status: "OPEN".into(),
             reason: None,
-            margin_est,
+            margin_est: validated.margin_est,
             avg_fill: None,
             charges: 0.0,
             realized: 0.0,
-            simulated,
+            simulated: validated.simulated,
+            source: source.to_string(),
+            external_order_id,
+            latency_ms,
         };
         self.inner.store.insert_order(&order)?;
 
-        if order_type == "MARKET" {
-            if !self.fill_order(&order, Some(&quote), now).await? {
+        if validated.order_type == "MARKET" {
+            if !self.fill_order(&order, Some(&validated.quote), validated.now).await? {
                 self.inner.store.set_order_status(
                     &order.id,
                     "REJECTED",
                     Some("No fill available"),
-                    now,
+                    validated.now,
                 )?;
             }
         } else {
-            self.try_fill(&order.id, now).await?;
+            self.try_fill(&order.id, validated.now).await?;
         }
 
         self.broadcast("order");
